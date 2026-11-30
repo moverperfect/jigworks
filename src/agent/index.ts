@@ -34,6 +34,9 @@ export const turnProviderOptions: TurnConfig["providerOptions"] = {
   },
 };
 
+/** How long a bash script can run, in seconds, before it's stopped. */
+export const bashSeconds = 30;
+
 /** The Agent's standing instructions, for Developers who don't write code (ADR 0018). Each Turn adds the Workspace's AGENTS.md (see `withAgentsMd`). */
 export const instructions = `You are the Agent on a development platform where you build Cloudflare Workers apps for a Developer, entirely in the browser. Most Developers don't write code: they say what they want in their own words, and you build it. You work in one Workspace. Its files are at the root of your file system, such as /package.json and /src/index.ts.
 
@@ -61,7 +64,7 @@ ${listAddons()
   .join("\n")}
 
 How you work:
-- Change files with the file tools or bash. Bash works on the Workspace's files only: there's no network, no npm and no Node.js.
+- Change files with the file tools or bash. Bash works on the Workspace's files only: there's no network, no npm and no Node.js. It stops each script after ${bashSeconds} seconds, so sleep can't wait longer: to wait for something the app does at a time, such as an alarm or a reminder, use wait.
 - Add an npm Package with add_package, which picks a version that's at least a day old. Don't add one by editing package.json.
 - Packages aren't in your file system, so read, list, find, grep and bash can't see /node_modules. Before using a Package's API you're unsure of, read its type declarations with read_package: give it the Package's name to list them, then the path of each you need.
 - The check tool type-checks the Workspace and returns its errors. The build tool builds it the way the platform runs it and returns any Build errors. Every Turn ends with a Check and then a Build. If either has errors you'll be asked to fix them, up to ${maxRetries} times in all, and if the Preview then logs errors or warnings you'll be shown them, which uses one of those times too. If the Check or the Build still has errors after that, the platform puts the files back as they were when the Turn started, so the Developer's app keeps working, and tells you at the start of your next Turn.
@@ -288,6 +291,8 @@ export function agentTools(workspace: {
   addAddonForAgent: Workspace["addAddonForAgent"];
   requestPreview: Workspace["requestPreview"];
   previewLogs: Workspace["previewLogs"];
+  /** Waits `seconds`, and returns how many more the Turn can wait. Throws when it can't wait that long (see `checkWait`). */
+  wait: (seconds: number) => Promise<number>;
   secretNames: Workspace["secretNames"];
   /** The Workspace's Packages, for read_package. */
   packages: PackageDeclarations;
@@ -480,6 +485,16 @@ export function agentTools(workspace: {
         return entries.map((entry) => `${entry.at} ${entry.source} ${entry.level}: ${entry.message}`).join("\n");
       },
     }),
+    wait: tool({
+      description: `Waits a number of seconds, up to ${waitLimits.call}, such as for a reminder to come due before you read preview_logs. preview_logs called in the same step reads the logs once it's done. Use it rather than sleep in bash, which stops after ${bashSeconds} seconds. A Turn can wait ${waitLimits.turn} seconds in all.`,
+      inputSchema: z.object({
+        seconds: z.number().int().min(1).max(waitLimits.call).describe("How long to wait, in seconds."),
+      }),
+      execute: async ({ seconds }) => {
+        const left = await workspace.wait(seconds);
+        return `Waited ${plural(seconds, "second")}. This Turn can wait ${plural(left, "second")} more.`;
+      },
+    }),
     list_secrets: tool({
       description:
         "Lists the names of the Workspace's secrets.",
@@ -491,6 +506,19 @@ export function agentTools(workspace: {
       },
     }),
   };
+}
+
+/**
+ * How long the Agent can wait with `wait`, in seconds: in one call, and in a
+ * Turn in all, its retries included. A Turn runs in an alarm, which
+ * Cloudflare stops after 15 minutes.
+ */
+export const waitLimits = { call: 120, turn: 300 };
+
+/** Throws unless a Turn that has waited `waited` seconds can wait `seconds` more. */
+export function checkWait(seconds: number, waited: number): void {
+  const left = waitLimits.turn - waited;
+  if (seconds > left) throw new Error(`This Turn can wait only ${plural(left, "second")} more. Read preview_logs now, or end your Turn and say when to look.`);
 }
 
 /** What `add_addon` added, for the Agent: its notes, and the edits, Secrets and tests that follow. `given` is the Secrets the Workspace already has. */

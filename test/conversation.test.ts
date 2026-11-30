@@ -2,7 +2,7 @@ import type { ToolCallResultContext } from "@cloudflare/think";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { addedSecretNote } from "../src/agent";
+import { addedSecretNote, checkWait, waitLimits } from "../src/agent";
 import type { Builder } from "../src/builder";
 import { cachingBuilder, tooBigToBuild } from "../src/builder/isolated";
 import type { PackageStatus } from "../src/packages";
@@ -13,7 +13,7 @@ import { askedSecretValue, brokenCount, buildableIndex, failingTest, fixedCount,
 import { summaryReply } from "./fixtures/fake-anthropic";
 import { call, create } from "./helpers/api";
 import { testAccess } from "./helpers/access";
-import { connect, history, runTurn, startTurn, textOf, turnEnd, turnLines, turnStart, upgrade, type Conversation } from "./helpers/conversation";
+import { connect, history, runTurn, startTurn, textOf, toolResults, turnEnd, turnLines, turnStart, upgrade, type Conversation } from "./helpers/conversation";
 
 // Turns, through the platform's WebSocket and HTTP interface. The model is the
 // scripted one in test/fixtures/agent-scripts.ts, behind a fake Anthropic API.
@@ -21,6 +21,15 @@ import { connect, history, runTurn, startTurn, textOf, turnEnd, turnLines, turnS
 const latestCheck = async (id: string) => (await call(`/api/workspaces/${id}/check`)).json<CheckReport>();
 const fileList = async (id: string) => (await (await call(`/api/workspaces/${id}/files`)).json<{ files: string[] }>()).files;
 const fileText = async (id: string, path: string) => (await call(`/api/workspaces/${id}/files/${path}`)).text();
+
+// An app that logs each request's path, for reading with preview_logs.
+const loggingIndex = `export default {
+  fetch: (request: Request) => {
+    console.log("serving", new URL(request.url).pathname);
+    return Response.json({ message: "Hello, Agent" });
+  },
+};
+`;
 
 describe("a Turn", () => {
   it("streams to the Conversation socket, ends with a clean Check, and is kept", async () => {
@@ -99,6 +108,7 @@ describe("a Turn", () => {
         "steps",
         "suggest",
         "test",
+        "wait",
         "write",
       ]),
     );
@@ -465,13 +475,6 @@ describe("the Agent's own tools", () => {
   });
 
   it("tries the Preview with request_preview, and reads its logs with preview_logs", async () => {
-    const loggingIndex = `export default {
-  fetch: (request: Request) => {
-    console.log("serving", new URL(request.url).pathname);
-    return Response.json({ message: "Hello, Agent" });
-  },
-};
-`;
     // The fake model takes its script from a Conversation's first message, so each tool gets a Workspace.
     const [trying, reading] = [await create("Preview request"), await create("Preview logs")];
     for (const workspace of [trying, reading]) {
@@ -492,6 +495,45 @@ describe("the Agent's own tools", () => {
     await runTurn(reading.id, await connect(reading.id), "[script:read-preview-logs] What did it log?");
     const [, read] = await history(reading.id);
     expect(textOf(read!)).toMatch(/^The tool said: \S+ server log: serving \/api\/hello\/Agent$/);
+  });
+
+  // Bash stops each script after 30 seconds, so sleep can't wait for a reminder (#164).
+  it("waits with wait, and counts the wait in the Turn's log", async () => {
+    const workspace = await create("Wait");
+    const conversation = await connect(workspace.id);
+    const started = Date.now();
+    const [ended] = await turnLines(() => runTurn(workspace.id, conversation, "[script:wait-a-second] Wait for it"));
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_000);
+    const [, reply] = await history(workspace.id);
+    expect(textOf(reply!)).toBe(`The tool said: Waited 1 second. This Turn can wait ${waitLimits.turn - 1} seconds more.`);
+    expect(ended).toMatchObject({ waitSeconds: 1 });
+  });
+
+  it("lets a Turn wait only so long in all, as it runs in an alarm Cloudflare stops after 15 minutes", () => {
+    expect(() => checkWait(waitLimits.call, 0)).not.toThrow();
+    expect(() => checkWait(30, waitLimits.turn - 30)).not.toThrow();
+    expect(() => checkWait(31, waitLimits.turn - 30)).toThrow(`This Turn can wait only 30 seconds more. Read preview_logs now, or end your Turn and say when to look.`);
+  });
+
+  it("reads preview_logs called in the same step as wait once the waits are done, each counting the other", async () => {
+    const workspace = await create("Wait, then logs");
+    expect((await call(`/api/workspaces/${workspace.id}/files/src/index.ts`, { method: "PUT", text: loggingIndex })).status).toBe(204);
+    expect((await call(`/api/workspaces/${workspace.id}/build`, { method: "POST" })).status).toBe(200);
+    const conversation = await connect(workspace.id);
+    const from = conversation.frames.length;
+    expect((await startTurn(workspace.id, "[script:wait-and-read-logs] Did it ring?")).status).toBe(202);
+    await turnStart(conversation, from);
+    // Logged while the Agent waits, after the step's tools have started, as a reminder ringing would be.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await env.WORKSPACES.getByName(workspace.id).requestPreview({ method: "GET", path: "/api/rang" });
+    await turnEnd(conversation, from);
+    const results = await toolResults(workspace.id);
+    const left = `This Turn can wait ${waitLimits.turn - 6} seconds more.`;
+    expect(results.slice(0, 3)).toEqual([
+      { tool: "wait", result: `Waited 3 seconds. ${left}` },
+      { tool: "wait", result: `Waited 3 seconds. ${left}` },
+      { tool: "preview_logs", result: expect.stringContaining("server log: serving /api/rang") },
+    ]);
   });
 
   it("runs a check called in the same step as an edit after the edit", async () => {
