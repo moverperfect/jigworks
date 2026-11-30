@@ -58,6 +58,7 @@ const plainTools: Record<string, string> = {
   request_preview: "Trying your app",
   preview_logs: "Seeing how your app ran",
   list_secrets: "Looking at your app's Secrets",
+  wait: "Waiting for your app",
 };
 
 /** A tool call in plain words, for example `build` as "Building your app". */

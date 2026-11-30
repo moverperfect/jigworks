@@ -464,6 +464,18 @@ export const agentScripts: Record<string, Script> = {
   "request-preview": echoTool("request_preview", { method: "get", path: "/api/hello/Agent" }),
   "read-preview-logs": echoTool("preview_logs", {}),
   "list-secrets": echoTool("list_secrets", {}),
+  "wait-a-second": echoTool("wait", { seconds: 1 }),
+  // Waits twice and reads the Preview's logs, all in one step.
+  "wait-and-read-logs": (request) =>
+    afterToolResult(request)
+      ? { text: "Read the logs." }
+      : {
+        toolCalls: [
+          { name: "wait", input: { seconds: 3 } },
+          { name: "wait", input: { seconds: 3 } },
+          { name: "preview_logs", input: {} },
+        ],
+      },
   "use-test": echoTool("test", {}),
   "use-test-file": echoTool("test", { files: ["/src/sum.test.ts"] }),
 

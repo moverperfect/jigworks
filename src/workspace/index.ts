@@ -16,6 +16,8 @@ import {
   agentModel,
   agentTools,
   askedIn,
+  bashSeconds,
+  checkWait,
   fixMessage,
   developerMessage,
   instructions,
@@ -24,6 +26,7 @@ import {
   type TurnRequest,
   summarise,
   turnProviderOptions,
+  waitLimits,
   withAgentsMd,
 } from "../agent";
 import {
@@ -176,6 +179,8 @@ export class Workspace extends Think<Env, ConversationState> {
   // start of the prompt and so loses Anthropic's prompt cache. The model's
   // context is large, and Start fresh shortens a long Conversation.
   override truncationStep = Infinity;
+  // Each bash script's limit, which the Agent's instructions give in words.
+  override workspaceBash = { timeout: bashSeconds * 1000 };
 
   private readonly files: Files = storeFiles(this.workspace, this.ctx.storage);
   private readonly packages = new Packages(this.ctx.storage, this.env.PACKAGE_CACHE);
@@ -201,6 +206,8 @@ export class Workspace extends Think<Env, ConversationState> {
   private testRunKept = 0;
   // The Agent's latest request_preview, until its logs have had time to arrive, which preview_logs waits for.
   private previewRequestLogged: Promise<unknown> = Promise.resolve();
+  // The Agent's waits, which a preview_logs in the same step reads after.
+  private waitsDone: Promise<unknown> = Promise.resolve();
 
   /**
    * A Turn or Start fresh can't outlive the isolate it ran in (see
@@ -294,6 +301,16 @@ export class Workspace extends Think<Env, ConversationState> {
       addAddonForAgent: (id) => this.addAddonForAgent(id),
       requestPreview: (init) => this.requestPreview(init),
       previewLogs: (limit) => this.previewLogsForAgent(limit),
+      wait: async (seconds) => {
+        const usage = this.turnUsage;
+        checkWait(seconds, usage?.waitSeconds ?? 0);
+        if (usage) usage.waitSeconds += seconds;
+        const waited = scheduler.wait(seconds * 1000);
+        this.waitsDone = Promise.all([this.waitsDone, waited]);
+        await waited;
+        // Read once it's done, so waits in the same step all count.
+        return waitLimits.turn - (usage?.waitSeconds ?? seconds);
+      },
       secretNames: () => this.secretNames(),
       packages: this.packages,
       appStarted: () => this.appStarted(),
@@ -778,9 +795,9 @@ export class Workspace extends Think<Env, ConversationState> {
    * to arrive (#104).
    */
   private async previewLogsForAgent(limit?: number): Promise<AppLogEntry[]> {
-    // Lets a request_preview in the same step start first.
+    // Lets a request_preview or wait in the same step start first.
     await scheduler.wait(0);
-    await this.previewRequestLogged;
+    await Promise.all([this.previewRequestLogged, this.waitsDone]);
     return this.previewLogs(limit);
   }
 
@@ -1025,7 +1042,7 @@ export class Workspace extends Think<Env, ConversationState> {
    */
   private async runDeveloperTurn(request: TurnRequest, startedAt: string): Promise<void> {
     const started = Date.now();
-    const usage: TurnUsage = (this.turnUsage = { steps: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+    const usage: TurnUsage = (this.turnUsage = { steps: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, waitSeconds: 0 });
     const preview: TurnPreview = (this.turnPreview = { previewTries: 0, previewErrors: 0, previewWarnings: 0, previewRetries: 0 });
     const lastTurn = newLastTurn();
     let ended: CheckAndBuild | null = null;
@@ -1266,6 +1283,8 @@ interface TurnUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** How long the Agent waited with `wait`, in seconds. */
+  waitSeconds: number;
 }
 
 /** The first problems, as many as fit in the report's budget. */

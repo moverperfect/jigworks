@@ -260,6 +260,7 @@ describe("tool calls in plain words", () => {
     expect(describeTool("request_preview")).toBe("Trying your app");
     expect(describeTool("preview_logs")).toBe("Seeing how your app ran");
     expect(describeTool("list_secrets")).toBe("Looking at your app's Secrets");
+    expect(describeTool("wait")).toBe("Waiting for your app");
     expect(describeTool("something_new")).toBe("Working on your app");
   });
 });
