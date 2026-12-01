@@ -1525,3 +1525,32 @@ On 2026-11-09, with `main` at `00e3e43`, from the Developer's signed-in browser 
 **Not covered:**
 - **A reminder sending:** #149 covers it.
 - **A request that says where the Developer is:** the reminders add-on's `fits` says it needs no question when the place settles the time zone.
+
+## The Agent waits with wait, live (#164)
+
+**Verdict: yes.** On the deployed platform, the real model tried an alarm it had just built by waiting once with `wait` and reading `preview_logs` in the same step. It saw the ring, with no `sleep` in bash. In #149, trying a reminder took 23 steps, because bash stops each script after 30 seconds, so `sleep 170` waited only 30.
+
+- **Platform:** the deployed platform at `main` (`c3dca17`, with #168), checked on 2026-12-01 from the Developer's signed-in browser (T3's preview tools, Chrome), with the tail running.
+- **Deploying it:** the deploy job failed twice on Cloudflare's side on 2026-11-30, with an "unknown error" (code 10002) and then a 503. It deployed on a third run at 01:29 UTC.
+- **The Anthropic key:** the first Turn ended at once with "invalid x-api-key", after 0 steps, at no cost. `ANTHROPIC_API_KEY` was replaced, and the deploy job was rerun so Workspaces took the new key.
+- **Turns:** 2 of a budget of 3: the refused one and the check itself. The tail missed the check's `turn` line, so its cost wasn't measured. Each Turn had a Workspace made for the check, which was deleted afterwards.
+- **The request,** from the start page: "A kitchen timer page. I give a timer a name and a number of minutes, like Tea for 2 minutes, and when the time's up the app adds it to a list of finished timers, even if nobody has the page open. Before you finish, try a short one yourself so you've seen one go off."
+
+| Turn | Started (UTC) | Ended | Steps | Waited | Check, Build, tests |
+| --- | --- | --- | ---: | ---: | --- |
+| The request | 09:41:30 | 09:44:36 | 11 | 75 s, in one call | clean, no retries |
+
+**What the Agent did:**
+- **The app:** "Kitchen Timers", from the Worker + React Template ("A web page that remembers things"), with the timers in a `KITCHEN` Durable Object that sets an alarm for the next one due.
+- **Its try** took 3 steps:
+  1. A `request_preview` set a one-minute "Test tea" timer at 09:43:10.167, due at 09:44:10.167.
+  2. `wait` for 75 seconds ("Waited 75 seconds. This Turn can wait 225 seconds more."), with `preview_logs` in the same step. The logs had "The alarm of KITCHEN rang in 81 ms." at 09:44:10.700 and the app's own "Alarm rang" line.
+  3. A `GET /api/timers` showed the timer in the finished list.
+
+  It then cleared the finished list, so the Developer's starts empty.
+- **The ring:** the app host's `alarm` line in the tail: `rang`, retry count 0, 81 ms.
+- **Against #149:** trying took 3 steps here against 23 there, and one wait of 75 s here against `sleep 170`, `sleep 50` and steps that only passed the time there. The reply said "I tried a one-minute "Test tea" timer with the page closed, and it went off right on time".
+
+**Not covered:**
+- **A reminder sending:** that needs a Resend key, and none was entered. The reminders add-on's notes now say to wait with `wait`, as this Turn did.
+- **The limits:** this Turn's one wait was well under 2 minutes a call and 5 a Turn. A refusal over the limit is covered by the platform's tests.
