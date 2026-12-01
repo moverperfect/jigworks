@@ -41,6 +41,7 @@ export default defineConfig({
                 ACCESS_AUD: testAccess.audience,
                 APPS_ACCESS_AUD: testAccess.appsAudience,
                 DEVELOPER_LIST: `${testAccess.developer},${testAccess.secondDeveloper},${testAccess.developerDomain}`,
+                SERVICE_TOKEN_DEVELOPERS: `${testAccess.serviceToken}=${testAccess.developer}, ${testAccess.strayServiceToken}=visitor@example.com, ${testAccess.domainServiceToken}=${testAccess.developerDomain}, ${testAccess.malformedServiceToken}=${testAccess.developer}=x, ${testAccess.doubleAtServiceToken}=name@${testAccess.developerDomain}`,
                 PLATFORM_ORIGIN: testAccess.origin,
                 APPS_DOMAIN: testAccess.appsDomain,
                 // Tests never sign in, or reach a model, through a local .dev.vars.

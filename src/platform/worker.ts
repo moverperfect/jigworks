@@ -10,10 +10,12 @@ export { Workspace } from "../workspace";
 
 const app = new Hono<Platform>();
 
-const gateConfig = (env: Env): GateConfig => ({
+// An optional secret, so it isn't in `secrets.required` and wrangler types leaves it out.
+const gateConfig = (env: Env & { SERVICE_TOKEN_DEVELOPERS?: string }): GateConfig => ({
   teamDomain: env.ACCESS_TEAM_DOMAIN,
   audience: env.ACCESS_AUD,
   developerList: env.DEVELOPER_LIST,
+  serviceTokenDevelopers: env.SERVICE_TOKEN_DEVELOPERS,
   origin: env.PLATFORM_ORIGIN,
   devSignedInAs: env.DEV_SIGNED_IN_AS,
 });
@@ -48,7 +50,8 @@ const rateLimitSeconds = 60;
 /**
  * Access lets Preview hostnames through, and the app host signs its
  * Developer in itself (ADR 0013). A Deployment needs a token from the apps'
- * own Access application, never the platform's.
+ * own Access application, never the platform's: a person's, or a service
+ * token's.
  *
  * A Preview request counts against PREVIEW_RATE_LIMIT, or against the looser
  * PREVIEW_SESSION_RATE_LIMIT when it carries a session cookie, which only the
@@ -71,7 +74,8 @@ async function serveApp(request: Request, env: Env, hostname: string): Promise<R
     return host.fetch(request);
   }
   const identity = await verifyAccess(request, { teamDomain: env.ACCESS_TEAM_DOMAIN, audience: env.APPS_ACCESS_AUD });
-  if (identity?.kind !== "person") return new Response("Sign in through Cloudflare Access.", { status: 401 });
+  // Who may open a Deployment is the apps' Access application's choice, service tokens included.
+  if (!identity) return new Response("Sign in through Cloudflare Access.", { status: 401 });
   return host.fetch(request);
 }
 

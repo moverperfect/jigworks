@@ -11,7 +11,7 @@ A browser-based platform where a Developer and the Agent build and host Cloudfla
   2. Get Codex's second opinion, as a tracked background task that takes about 10 minutes: `codex exec -o .wrangler/codex-NN.md review --base main < /dev/null`.
   3. Check every finding against the code. Fix the real ones, giving each fix a test that fails without it, and run Codex again after large fixes.
   4. Comment on the issue with the date: what was built, what was fixed, and what wasn't changed and why.
-- **Deploys:** merges to `main` deploy. After a deploy, do a live check from Jack's signed-in browser, put the measurements in `docs/findings.md`, and add a dated comment to the issue.
+- **Deploys:** merges to `main` deploy. After a deploy, do a live check, put the measurements in `docs/findings.md`, and add a dated comment to the issue. curl and Playwright get past Access with coding agents' service token (`docs/development.md`, Live checks); T3's preview tools can't send it, so they need Jack's signed-in browser.
 - **Before Turns on the real model,** state a usage budget.
 - **Dependencies** are exact versions published at least a day ago.
 - **Words:** British English. The page, the Agent's replies included, uses the glossary's "Words on the page" where it lists one (ADR 0018). Everything else, code, docs, issues and pull requests included, uses the glossary's own words. A word the page needs that isn't listed goes in that section first.

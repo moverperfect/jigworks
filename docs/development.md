@@ -47,6 +47,7 @@ What the scripts and config don't say: how to run the platform, check it live, a
   - `npx wrangler secret put DEVELOPER_LIST`, with the whole list, because a secret can't be read back.
 
   Neither needs a deploy.
+- **Service tokens that act as a Developer** are listed in the optional `SERVICE_TOKEN_DEVELOPERS` Worker secret: comma-separated `<client ID>=<email>` entries. The email must be a whole address on the Developer list, itself or through its `@domain` entry. The gate refuses any other service token. Jack's Installation lists one, the "Jigworks live checks" token (Live checks), as Jack. To change it, pipe the whole list in, so the client ID stays out of the command line: `printf '%s=%s' "$CF_ACCESS_CLIENT_ID" '<email>' | npx wrangler secret put SERVICE_TOKEN_DEVELOPERS`. No deploy needed. A Deployment takes any service token the "Jigworks apps" application lets in, as it takes any person.
 - **After changing `ANTHROPIC_API_KEY`,** rerun the deploy job on `main`, or deploy by hand as above. The Workspace's Durable Object reads it, and a Durable Object that's running keeps the version it started on, old secrets and all, until it restarts. On 2026-10-30, a Workspace kept a replaced key for nearly five minutes, until the redeploy fixed it at once. The Developer list is read by the platform Worker, which takes the new version straight away.
 
 ## Live checks
@@ -54,6 +55,11 @@ What the scripts and config don't say: how to run the platform, check it live, a
 - **Capture:** run `npx wrangler tail jigworks --format json > .wrangler/tail.jsonl` in the background, and summarise it with `python3 -I scripts/tail-events.py .wrangler/tail.jsonl`.
   - The tail drops its connection on every deploy, reconnects, and writes a warning into the file. The script skips those lines.
   - Stopping the task leaves the tail running. Kill it with `pkill -f "[w]rangler.* tail jigworks"`; the brackets stop the pattern matching the shell that runs it.
+- **Getting past Access:** the "Jigworks live checks" service token has a Service Auth policy, also called "Jigworks live checks", on the "Jigworks platform" and "Jigworks apps" Access applications. Coding agents' shells have its values in `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`, exported from Jack's `~/.bashrc`. Never print them, or put them in a command line, a file in the repo, a commit, an issue or a pull request. The same goes for a `CF_Authorization` cookie Access sets in return, which `-i`, `-D` and `-c` would show or save. The platform takes the token as Jack.
+  - **curl:** `scripts/access-curl.sh` takes curl's arguments and adds both headers, such as `scripts/access-curl.sh -s https://app.jigworks.dev/api/me`. It follows no redirects, since curl would send the headers on to wherever one points, and takes only `https://`. It refuses options that would print the headers or send them elsewhere: `-v`, `--trace`, `--libcurl`, `--next` and a config file. It also refuses a short option with its value attached that contains `v`, `K` or `:`, such as `-o/tmp/v.json`, so give values separately: `-o /tmp/v.json`. A `POST`, `PUT`, `PATCH` or `DELETE` to `/api` also needs `-H 'Origin: https://app.jigworks.dev'`, as a WebSocket does.
+  - **Playwright:** `passAccess(context, isAccessHost)` from `scripts/access-playwright.mjs` adds the headers to requests for the hosts you name, and doesn't follow redirects with them. Don't use `extraHTTPHeaders`: it sends the token to every host a page reaches, including the CDNs and APIs an app's front end uses. Playwright's routes don't see WebSockets, so the Conversation's socket gets past Access only if Access set a cookie on an earlier request. `DEBUG=pw:api` logs the headers, the secret included.
+  - **A Preview** is past Access anyway (ADR 0013). In a tab, open it through `/preview-sign-in` as below, with the token.
+  - **The token expires** a year after it was made: on 2027-12-01. Jack renews it in Zero Trust → Access controls → Service credentials.
 - **Access and Previews** (ADR 0013): `curl -sI https://anything-preview.jigworks.app/` must reach the platform, with no redirect to `cloudflareaccess.com`, and `curl -sI https://anything.jigworks.app/` must still redirect to Access. Cloudflare doesn't document which of the two Access applications wins, so check both after each deploy.
 - **The Preview rate limit:** `for i in $(seq 80); do curl -s -o /dev/null -w "%{http_code}\n" https://nothing-abcd1234-preview.jigworks.app/; done | sort | uniq -c` should give 404s, then 429s from about the 61st. The label has an app label's shape, so the request reaches the limit, and no app host holds it.
 - **The deployed clock:** `Date.now()` doesn't move during CPU work, during a call into a Dynamic Worker, or after a timer. Time from the platform Worker, whose call to the Durable Object is I/O, or use the trace's CPU and wall time.
@@ -66,7 +72,7 @@ What the scripts and config don't say: how to run the platform, check it live, a
 - **Browser (T3 preview tools):**
   - `preview_evaluate` gives up after about 15 s, so poll long waits in steps.
   - `preview_type` times out on the Workspace page, so use `preview_evaluate`: `document.execCommand('insertText', ...)` in the textarea, then click "Send". `preview_snapshot` used to time out there too, but it worked for #44's live check on 2026-10-30.
-  - Access sign-in expires overnight. Ask Jack to sign in, rather than signing in yourself.
+  - The preview tools can't add headers, so they can't use the service token. Use Playwright where you can. In T3's preview, Access sign-in expires overnight: ask Jack to sign in, rather than signing in yourself.
 
 ## Learned the hard way
 

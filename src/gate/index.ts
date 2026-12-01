@@ -6,6 +6,12 @@ export interface GateConfig extends AccessConfig {
    * in every email at exactly that domain. While it's empty, nobody gets in.
    */
   developerList: string | undefined;
+  /**
+   * Service tokens that act as a Developer, such as for automated live
+   * checks: comma-separated `<client ID>=<email>` entries. The email must
+   * still be on the Developer list. Any other service token is refused.
+   */
+  serviceTokenDevelopers?: string | undefined;
   /** The platform's origin, such as `https://app.example.com`. */
   origin: string | undefined;
   /**
@@ -57,8 +63,9 @@ export async function gate(request: Request, config: GateConfig): Promise<GateDe
   } else {
     const identity = await verifyAccess(request, config);
     if (!identity) return refuse(401, "Sign in through Cloudflare Access.");
-    if (identity.kind !== "person") return refuse(403, "Only a Developer can use the platform.");
-    email = identity.email;
+    const actingAs = identity.kind === "person" ? identity.email : emailActedAs(identity.clientId, config.serviceTokenDevelopers);
+    if (!actingAs) return refuse(403, "Only a Developer can use the platform.");
+    email = actingAs;
   }
 
   const address = email.toLowerCase();
@@ -72,6 +79,16 @@ function isOnDeveloperList(address: string, list: string | undefined): boolean {
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .some((entry) => entry === address || (entry.startsWith("@") && address.endsWith(entry)));
+}
+
+/** The email a service token acts as, matched on its whole client ID. */
+function emailActedAs(clientId: string, entries: string | undefined): string | undefined {
+  for (const entry of (entries ?? "").split(",")) {
+    const [id, email = "", ...rest] = entry.split("=").map((part) => part.trim());
+    // A whole address: `@team.example` would match itself as the Developer list's @domain entry.
+    if (id === clientId && /^[^@\s]+@[^@\s]+$/.test(email) && rest.length === 0) return email;
+  }
+  return undefined;
 }
 
 function refuseElsewhere(): GateDecision {

@@ -44,11 +44,40 @@ describe("signing in", () => {
     },
   );
 
-  it("refuses a service token", async () => {
-    const token = await accessToken({ common_name: "abc.access" });
+  it("lets in a service token as the Developer SERVICE_TOKEN_DEVELOPERS names", async () => {
+    const token = await accessToken({ common_name: testAccess.serviceToken });
     const response = await call("/api/me", { token });
+    expect(await response.json()).toEqual({ email: testAccess.developer });
+  });
+
+  it.each(["unknown.access", testAccess.serviceToken.toUpperCase(), `${testAccess.serviceToken}=x`])(
+    "refuses service token %s, which SERVICE_TOKEN_DEVELOPERS doesn't name",
+    async (clientId) => {
+      const response = await call("/api/me", { token: await accessToken({ common_name: clientId }) });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: "Only a Developer can use the platform." });
+    },
+  );
+
+  it("refuses a service token whose entry has more than one =", async () => {
+    const response = await call("/api/me", { token: await accessToken({ common_name: testAccess.malformedServiceToken }) });
     expect(response.status).toBe(403);
     await response.text();
+  });
+
+  it.each([testAccess.domainServiceToken, testAccess.doubleAtServiceToken])(
+    "refuses service token %s, mapped to something other than a whole address",
+    async (clientId) => {
+      const response = await call("/api/me", { token: await accessToken({ common_name: clientId }) });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: "Only a Developer can use the platform." });
+    },
+  );
+
+  it("refuses a service token that acts as someone who isn't a Developer", async () => {
+    const response = await call("/api/me", { token: await accessToken({ common_name: testAccess.strayServiceToken }) });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "visitor@example.com isn't a Developer on this platform." });
   });
 
   it("tells the pages who is signed in", async () => {

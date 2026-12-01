@@ -169,6 +169,8 @@ describe("a Deployment", () => {
     const platformToken = await accessToken({ email: testAccess.developer });
     expect((await open(url, { headers: { "Cf-Access-Jwt-Assertion": platformToken } })).status).toBe(401);
     expect((await open(url)).status).toBe(200);
+    const serviceToken = await accessToken({ common_name: "any.access" }, { audience: testAccess.appsAudience });
+    expect((await open(url, { headers: { "Cf-Access-Jwt-Assertion": serviceToken } })).status).toBe(200);
   });
 
   it("gives app code only its own __Host- cookies and none of Access's headers, and sets only __Host- cookies", async () => {
