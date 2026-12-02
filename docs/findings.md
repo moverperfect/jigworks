@@ -1568,5 +1568,9 @@ Live checks and acceptance journeys get past Access with the "Jigworks live chec
 
 - **Access lets the token through** on both applications that have the Service Auth policy, "Jigworks platform" and "Jigworks apps". The 403 and 401 are the platform's own refusals, which the gate change replaces.
 - **Access sets a cookie:** each response to the token set `CF_Authorization` (`Secure`, `HttpOnly`, `SameSite=Lax`), expiring 24 hours later. A request with only that cookie got the page (200), and a WebSocket upgrade with only the cookie reached the gate (403) rather than Access. So the account's service tokens aren't on strict authentication, and a page's WebSocket gets past Access in Playwright, whose routes don't see it.
-- **Still to check after the deploy:** `/api/me` with the token answers as Jack, and a Deployment opens with it.
+- **After the deploy** (#170, on 2026-12-02), with the token:
+  - `/api/me` answered 200 as Jack, and `/api/workspaces` listed his Workspaces.
+  - A published Deployment opened (200). Without the token, it and the platform still went to Access sign-in (302).
+  - A request with only the cookie from the token's first response also answered 200 as Jack.
+- **The first try failed** with "Only a Developer can use the platform.": `SERVICE_TOKEN_DEVELOPERS` had been set from a shell where `CF_ACCESS_CLIENT_ID` was empty, so its entry named no client ID. The token's own claims were right: `common_name` is the client ID, with no `email`. The command in `docs/development.md` now stops when the variable is empty.
 
