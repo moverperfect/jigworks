@@ -12,10 +12,11 @@
  * this route: a Deployment that redirects elsewhere never gets the token sent
  * on.
  *
- * Playwright's routes don't see WebSockets, so a page's WebSocket gets past
- * Access only if Access set a cookie on an earlier request (see
- * docs/development.md, Live checks). `DEBUG=pw:api` logs the headers. A response is passed on only once it has
- * all arrived, so a stream that never ends fails after route.fetch's timeout.
+ * Playwright's routes don't see WebSockets: a page's WebSocket gets past
+ * Access with the cookie Access sets on the token's first request (see
+ * docs/development.md, Live checks). `DEBUG=pw:api` logs the headers. A
+ * response is passed on only once it has all arrived, so a stream that never
+ * ends fails after route.fetch's timeout.
  *
  * @param {import("playwright").BrowserContext} context
  * @param {(hostname: string) => boolean} isAccessHost

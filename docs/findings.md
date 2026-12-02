@@ -1554,3 +1554,19 @@ On 2026-11-09, with `main` at `00e3e43`, from the Developer's signed-in browser 
 **Not covered:**
 - **A reminder sending:** that needs a Resend key, and none was entered. The reminders add-on's notes now say to wait with `wait`, as this Turn did.
 - **The limits:** this Turn's one wait was well under 2 minutes a call and 5 a Turn. A refusal over the limit is covered by the platform's tests.
+
+## A service token for live checks
+
+Live checks and acceptance journeys get past Access with the "Jigworks live checks" service token (`docs/development.md`, Live checks), not Jack's browser. Measured on 2026-12-02 with `scripts/access-curl.sh` and plain `curl`, before the gate change deployed:
+
+| Request | Without the token | With it |
+| --- | --- | --- |
+| `https://app.jigworks.dev/` | Access sign-in (302) | 200, the platform's page |
+| `https://app.jigworks.dev/api/me` | Access sign-in (302) | 403 "Only a Developer can use the platform.", from the gate |
+| `https://notes-k3x9p2qa.jigworks.app/`, a Deployment's shape | Access sign-in (302) | 401 from the platform, which still wanted a person |
+| `https://anything.jigworks.app/`, no app's shape | Access sign-in (302) | 404 "There's no app here." |
+
+- **Access lets the token through** on both applications that have the Service Auth policy, "Jigworks platform" and "Jigworks apps". The 403 and 401 are the platform's own refusals, which the gate change replaces.
+- **Access sets a cookie:** each response to the token set `CF_Authorization` (`Secure`, `HttpOnly`, `SameSite=Lax`), expiring 24 hours later. A request with only that cookie got the page (200), and a WebSocket upgrade with only the cookie reached the gate (403) rather than Access. So the account's service tokens aren't on strict authentication, and a page's WebSocket gets past Access in Playwright, whose routes don't see it.
+- **Still to check after the deploy:** `/api/me` with the token answers as Jack, and a Deployment opens with it.
+
