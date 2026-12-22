@@ -1,7 +1,9 @@
 // Writes NOTICE.md: the third-party code that Jigworks ships, with each
 // package's licence text. It lists what the bundles actually contain, read from
 // their source maps, rather than every dependency installed: some installed
-// packages, such as just-bash's native helpers, never reach a bundle.
+// packages, such as just-bash's native helpers, never reach a bundle. What
+// `pnpm generate` packs reaches the Worker as text, so the Worker's own source
+// map leaves it out; a map beside each packed file says what went into it.
 // usage: pnpm generate && pnpm --filter client build && node scripts/write-notice.mjs
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,6 +13,14 @@ import { join } from "node:path";
 const root = new URL("..", import.meta.url).pathname;
 if (!existsSync(join(root, "client/dist")) || !existsSync(join(root, "src/generated"))) {
   console.error("Run `pnpm generate && pnpm --filter client build` first: the Worker's dry run needs both.");
+  process.exit(1);
+}
+// The Templates and add-ons need no map: they're Jigworks' own, apart from the
+// runtime types, which have a section of their own below.
+const generated = readdirSync(join(root, "src/generated"));
+const unmapped = generated.filter((file) => !file.endsWith(".map") && file !== "templates.txt" && !generated.includes(`${file}.map`));
+if (unmapped.length > 0) {
+  console.error(`No source map in src/generated/ for ${unmapped.join(", ")}: run \`pnpm generate\`, or make its pack script write one.`);
   process.exit(1);
 }
 const out = mkdtempSync(join(tmpdir(), "jigworks-notice-"));
@@ -37,7 +47,11 @@ function bundledPackages(dir) {
       // doesn't exist here.
       const pnpmDir = /node_modules\/\.pnpm\/([^/]+)\//.exec(source)?.[1];
       const spec = pnpmDir && /^((?:@[^+/]+\+)?[^@/]+)@(\d[^_]*)/.exec(pnpmDir);
-      if (!spec) continue;
+      if (!spec) {
+        // Left out quietly, a package installed some other way would go uncredited.
+        if (source?.includes("node_modules/")) throw new Error(`Can't tell which package ${source} is from, in ${file}`);
+        continue;
+      }
       const name = spec[1].replace("+", "/");
       const key = `${name}@${spec[2]}`;
       if (!found.has(key)) found.set(key, join(root, "node_modules/.pnpm", pnpmDir, "node_modules", name));
@@ -73,7 +87,8 @@ function stylesheetPackages() {
   return found;
 }
 
-const worker = [...bundledPackages(join(out, "worker")).values()].map(describe);
+const inWorker = new Map([...bundledPackages(join(out, "worker")), ...bundledPackages(join(root, "src/generated"))]);
+const worker = [...inWorker.values()].map(describe);
 const pages = [...bundledPackages(join(out, "client")).values(), ...stylesheetPackages().values()].map(describe);
 rmSync(out, { recursive: true, force: true });
 
@@ -95,6 +110,10 @@ Jigworks ships third-party code, and each part keeps its own licence. Jigworks' 
 ## ts-rust
 
 The Checker runs ts-rust's WebAssembly module (\`vendor/ts-rust-wasm\`): MIT, copyright T3 Tools Inc. The module includes code from TypeScript (Apache-2.0, with its \`NOTICE\`), Go (BSD-3-Clause), Unicode data (Unicode License v3) and vscode-languageserver-node (MIT). Those licences, and TypeScript's \`NOTICE\`, are in \`vendor/ts-rust-wasm/licenses/\`.
+
+## Workers runtime types
+
+The Templates' \`worker-configuration.d.ts\` includes the Workers runtime types, which \`wrangler types\` generates: Apache-2.0, copyright Cloudflare and Microsoft Corporation. The file keeps their notices, and the Apache License's full text is among the licence texts below.
 
 ## Bundled into the platform Worker
 

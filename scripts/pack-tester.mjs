@@ -15,6 +15,9 @@
 // src/generated/vitest-types.txt: each path under node_modules/, to its text.
 // They're src/tester/types/vitest.d.ts as vitest's index.d.ts, with the
 // declarations of the parts it's built from and their dependencies.
+//
+// Each file has a `<file>.map` beside it for scripts/write-notice.mjs: a source
+// map for a bundle, and for the types just the packages' files they came from.
 // usage: node scripts/pack-tester.mjs
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
@@ -37,6 +40,8 @@ await build({
   target: "es2024",
   minify: true,
   external: ["cloudflare:workers"],
+  sourcemap: "external",
+  sourcesContent: false,
   plugins: [utilShim()],
   logLevel: "warning",
 });
@@ -61,6 +66,8 @@ for (const [entry, name] of [
     target: "es2024",
     minify: true,
     external: ["cloudflare:workers"],
+    sourcemap: "external",
+    sourcesContent: false,
     // The Builder takes Tailwind's packed stylesheets in (scripts/pack-tailwind.mjs runs first).
     loader: { ".txt": "text" },
     plugins: [esbuildWasmFromHost()],
@@ -75,6 +82,7 @@ const types = {
   "node_modules/vitest/package.json": JSON.stringify({ name: "vitest", types: "./index.d.ts", exports: { ".": { types: "./index.d.ts" } } }),
   "node_modules/vitest/index.d.ts": readFileSync(join(repo, "src/tester/types/vitest.d.ts"), "utf8"),
 };
+const typesSources = [];
 const packed = new Set();
 const pack = (name, from) => {
   const dir = packageDir(name, from);
@@ -86,11 +94,13 @@ const pack = (name, from) => {
     const { version, type, types: typesEntry, typings, main, exports } = manifest;
     types[`node_modules/${name}/package.json`] = JSON.stringify({ name, version, type, types: typesEntry, typings, main, exports });
     for (const path of declarations) types[`node_modules/${name}/${relative(dir, path)}`] = readFileSync(path, "utf8");
+    typesSources.push(...declarations);
   }
   for (const dependency of Object.keys(manifest.dependencies ?? {})) pack(dependency, dir);
 };
 for (const part of ["@vitest/runner", "@vitest/expect", "@vitest/spy"]) pack(part, repo);
 writeFileSync(typesFile, JSON.stringify(types));
+writeFileSync(`${typesFile}.map`, JSON.stringify({ sources: typesSources }));
 console.log(`wrote src/generated/vitest-types.txt (${Object.keys(types).length} files, ${(statSync(typesFile).size / 1e3).toFixed(1)} kB)`);
 
 /** Where Node would find a package from a directory, following pnpm's links. */
