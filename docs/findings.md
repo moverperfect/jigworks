@@ -261,6 +261,23 @@ The isolate ID showed when Cloudflare replaced the probe's isolate:
   - The work after the call runs inside it, so the Agent's Build event also counts the Turn's work that followed: 1.8 s of wall time for a cached Build.
 - **Room left:** 2.2 MB of the 10 MB compressed limit for Tailwind (ticket 09) and the test runner (ticket 13). After ticket 09, about 2.2 MB is left for ticket 13 (below).
 
+## Checks and Builds with nothing changed
+
+**Verdict: yes, locally: a Check of files that haven't changed takes about 20 ms, however large the app, where the large one took over 2 seconds.** Opening an app's page runs a Check and a Build, and so does the end of every Turn, whether or not a file changed. A Build was already reused, but only after reading every Package file to work out its hash. Now a Check gives the last report again, and a Build's hash is known, when the Workspace's files and its Packages are as they were. Not measured deployed yet.
+
+- **What tells them apart:** a hash of the Workspace's own files, and a digest of each Package's files, worked out once per install and kept with the Package. For a Check, also which checker and which `vitest` types, so a deploy that changes either checks again. A Check whose checker crashed is never reused.
+- **A Build's own hash is made as before,** so no app shows as having unpublished changes because of this.
+- **Measured** under `wrangler dev` on a shared development machine on 2026-12-25, with the apps `scripts/large-workspace.mjs` makes, as the API caller sees each call. "Before" is `main` at `f6c1e7f`.
+
+| With nothing changed | Before | After |
+| --- | ---: | ---: |
+| Check, `moderate` | 624–750 ms | 13–24 ms |
+| Check, `large` | 2,181–2,534 ms | 18–24 ms |
+| Build, `moderate` | 231–334 ms | 14–20 ms |
+| Build, `large` | 389–751 ms | 20–40 ms |
+
+- **After an edit** both take as long as before. In one of the large app's rounds a Check waited 25 seconds, for the Build its save had scheduled to let go of the Workspace's lock. `main` makes it wait the same way.
+
 ## A second Installation
 
 **The platform moved and got no slower.** It was deployed from CI to a new Installation on a Workers Paid account (ticket 17), with apps on a domain of their own ([ADR 0012](adr/0012-apps-live-on-a-domain-of-their-own.md)). A Workspace, Checks, Builds and a Turn of Opus 5.5 all ran as fast as before or faster, and no exceptions were logged.

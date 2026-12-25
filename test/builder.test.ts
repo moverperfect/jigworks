@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { build, type Snapshot } from "../src/builder";
+import { build, type FileSource, type Snapshot } from "../src/builder";
 import { bundledStream, bundlingVersion, filesOf, snapshotFrom } from "../src/builder/bundling";
-import { hashOf, tailwindVersion } from "../src/builder/hash";
+import { hashOf, nameOf, tailwindVersion } from "../src/builder/hash";
 import { cachingBuilder, isolatedBuilder, tooBigToBuild } from "../src/builder/isolated";
 import builderWorker from "../src/generated/builder-worker.txt";
 import testBundler from "../src/generated/test-bundler.txt";
@@ -279,6 +279,37 @@ describe("Builds in a Dynamic Worker (#87)", () => {
     expect(result.hash).toBe(await hashAtOnce(files));
     expect(wasmMemoryBytes.esbuild).toBeGreaterThan(0);
     expect(receivingMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("names files apart that a NUL character would make read the same", async () => {
+    const one = new Map([["src/a.ts", "// a\0src/b.ts\0export const b: number = 'x';"]]);
+    const two = new Map([["src/a.ts", "// a"], ["src/b.ts", "export const b: number = 'x';"]]);
+    expect(await hashOf(filesOf(one))).toBe(await hashOf(filesOf(two)));
+    expect(await nameOf(filesOf(one))).not.toBe(await nameOf(filesOf(two)));
+    // Bytes, and text that spells the same bytes in base64.
+    const bytes = new Map([["public/a", new Uint8Array([0xff, 0xfe])]]);
+    expect(await nameOf(filesOf(bytes))).not.toBe(await nameOf(filesOf(new Map([["public/a", "//4="]]))));
+    expect(await nameOf(filesOf(bytes))).not.toBe(await nameOf(filesOf(new Map([["public/a", new Uint8Array([0xff, 0xfd])]]))));
+  });
+
+  it("knows the hash of the inputs it built last without reading the files again", async () => {
+    let reads = 0;
+    const source = (files: ReadonlyMap<string, string>): FileSource => ({ ...filesOf(files), read: (path) => (reads++, files.get(path)) });
+    const files = project("export {};\n");
+    const builder = cachingBuilder(async (_, hash) => ({
+      result: { ok: false, hash, errors: [], warnings: [], missingPackages: [] },
+      wasmMemoryBytes: {},
+      receivingMs: null,
+    }));
+    const first = await builder.build(source(files), "one");
+    expect(reads).toBe(files.size);
+    expect(await builder.build(source(files), "one")).toMatchObject({ cached: true, result: { hash: first.result.hash } });
+    expect(reads).toBe(files.size);
+    // Other inputs, or none named, are read.
+    const changed = new Map(files).set("src/index.ts", "export const changed = 1;\n");
+    expect((await builder.build(source(changed), "two")).result.hash).not.toBe(first.result.hash);
+    expect((await builder.build(source(files))).result.hash).toBe(first.result.hash);
+    expect(reads).toBe(files.size * 3);
   });
 
   it("gets more than an RPC call's 32 MiB of files to the Builder", async () => {

@@ -65,9 +65,11 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : S
  */
 export function cachingBuilder(make: (files: FileSource, hash: string) => Promise<MadeBuild>): Builder {
   const recent = new Map<string, BuildResult>();
+  let last: { inputs: string; hash: string } | null = null;
   return {
-    async build(files) {
-      const hash = await hashOf(files);
+    async build(files, inputs) {
+      const hash = last && last.inputs === inputs ? last.hash : await hashOf(files);
+      if (inputs !== undefined) last = { inputs, hash };
       const cached = recent.get(hash);
       if (cached) {
         recent.delete(hash);
