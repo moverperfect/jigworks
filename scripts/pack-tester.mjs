@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deliverSoon } from "./deliver-soon.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const outfile = fileURLToPath(new URL("../src/generated/tester-worker.txt", import.meta.url));
@@ -73,7 +74,7 @@ for (const [entry, name] of [
     plugins: [esbuildWasmFromHost()],
     logLevel: "warning",
   });
-  writeFileSync(file, withGoGc(readFileSync(file, "utf8")));
+  writeFileSync(file, withFewerTimers(withGoGc(readFileSync(file, "utf8"))));
   console.log(`wrote src/generated/${name} (${(statSync(file).size / 1e3).toFixed(1)} kB)`);
 }
 
@@ -130,6 +131,18 @@ function withGoGc(code) {
   const empty = 'this.argv=["js"],this.env={}';
   if (code.split(empty).length !== 2) throw new Error(`Expected esbuild's Go runtime to set its environment once, as ${empty}`);
   return code.replace(empty, 'this.argv=["js"],this.env={GOGC:"25"}');
+}
+
+/**
+ * Hands esbuild's Go program its messages without a timer for each. A Build
+ * sends it several for every file it takes in, and workerd gives each timer a
+ * turn of its event loop, which took most of a Build's time. A new esbuild
+ * that fails the match fails here.
+ */
+function withFewerTimers(code) {
+  const timer = /(postMessage:([\w$]+)=>)setTimeout(\(\(\)=>\{try\{[\w$]+=[\w$]+\(\{data:\2\}\)\}catch)/g;
+  if ([...code.matchAll(timer)].length !== 1) throw new Error("Expected esbuild to post its Go program's messages from a timer, once");
+  return `${code.replace(timer, "$1deliverSoon$3")}\n${deliverSoon}\n`;
 }
 
 /** worker-bundler imports esbuild's compiled module, which the host passes in as a module of the same name. */
