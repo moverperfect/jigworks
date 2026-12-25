@@ -140,6 +140,27 @@ The isolate ID showed when Cloudflare replaced the probe's isolate:
 - **"Checked in 0 ms":** the first deploy showed the Workspace's own timer on the page. The page now shows how long it waited for the Check, and the platform Worker logs that time.
 - **Locally, the clock moves:** under `wrangler dev`, the same Checks took 151–511 ms by the Workspace's own timer. Timings taken locally and deployed aren't measured the same way.
 
+### Folders looked up in an index, and one checker
+
+**Verdict: yes, locally: the large app's Check takes about half the time, end to end.** ts-rust's in-memory file system went through every file each time it was asked about a folder, and resolving the large app's imports asks about 4,200 paths among 7,700 files. The Check now gives ts-rust the folders in an index (`src/checker/files.ts`). It also runs one checker, where ts-rust starts four by default, each working out types for itself on the one thread there is. Not measured deployed yet.
+
+- **Under `wrangler dev`,** on a shared development machine on 2026-12-25, with the apps `scripts/large-workspace.mjs` makes, as the API caller sees a Check of an unchanged app:
+
+| Shape | Before | After |
+| --- | ---: | ---: |
+| `moderate` | 624–750 ms | 446–618 ms |
+| `large` | 2,181–2,534 ms | 1,016–1,079 ms |
+
+- **ts-rust alone,** in Node, on each app's browser tsconfig, two runs each:
+
+| Shape | Before | With the index | And one checker |
+| --- | ---: | ---: | ---: |
+| `moderate` | 392–434 ms | 245–246 ms | 217–218 ms |
+| `large` | 1,954–2,022 ms | 895–916 ms | 636–643 ms |
+
+- **The `stat` calls** in the large app's Check took 1,053–1,283 ms, and take 5–7 ms with the index.
+- **The same problems:** with every third source file broken on purpose, the Template, `moderate`, `small` and `large` gave the same list in the same order before and after, up to 69 problems with 6 different codes.
+
 ## Stage 3: the Agent and the Check loop
 
 **Verdict: yes.** Every Turn on the deployed platform ended with a clean Check: seven Turns of Opus 5.5 on a Worker Template Workspace. One needed a retry, and the platform's Check at the end of the Turn caught an error the Agent had missed. Turns took 6–41 s from Send to the end of the Turn and cost $0.03–0.11 each, because Anthropic's prompt cache served 65–97% of the input tokens.
