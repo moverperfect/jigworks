@@ -49,6 +49,8 @@ export async function resolve(manifest: Manifest, registry: Registry, now = Date
     }
   }
 
+  // Each Package's candidates, sorted once: sorting some Packages' thousands of versions was half of resolving's CPU.
+  const candidatesOf = new Map<string, Promise<string[]>>();
   const choose = async (name: string, requirements: Requirement[]): Promise<VersionManifest | null> => {
     const document = await registry.document(name);
     const required = !requirements.every((r) => r.optional);
@@ -62,7 +64,8 @@ export async function resolve(manifest: Manifest, registry: Registry, now = Date
       return ok;
     });
     if (readable.length === 0) return null;
-    const candidates = await oldEnough(document, registry, now);
+    if (!candidatesOf.has(name)) candidatesOf.set(name, oldEnough(document, registry, now));
+    const candidates = await candidatesOf.get(name)!;
     const newest = (ranges: string[]) => candidates.find((v) => ranges.every((range) => accepts(document, v, range)));
     const version = newest(readable.map((r) => r.range)) ?? newest([readable[0]!.range]);
     if (!version) {
@@ -81,7 +84,15 @@ export async function resolve(manifest: Manifest, registry: Registry, now = Date
     warnings = new Set();
     requirements = new Map();
     const walked = new Map<string, VersionManifest>();
-    const queue = [...direct.values()];
+    const queue: Requirement[] = [];
+    // Asks for the document now, so a version's requirements all download at once
+    // while the walk takes them one at a time, in the same order as ever. The
+    // registry keeps each document, and a failure waits there for the walk.
+    const add = (requirement: Requirement) => {
+      queue.push(requirement);
+      registry.document(requirement.name).catch(() => {});
+    };
+    for (const requirement of direct.values()) add(requirement);
     while (queue.length > 0) {
       const requirement = queue.shift()!;
       const list = requirements.get(requirement.name) ?? [];
@@ -93,10 +104,10 @@ export async function resolve(manifest: Manifest, registry: Registry, now = Date
       if (!version || isPlatformSpecific(version)) continue;
       walked.set(requirement.name, version);
       const from = label(version);
-      for (const [name, range] of Object.entries(version.dependencies ?? {})) queue.push({ name, range, from, optional: false });
-      for (const [name, range] of Object.entries(version.optionalDependencies ?? {})) queue.push({ name, range, from, optional: true });
+      for (const [name, range] of Object.entries(version.dependencies ?? {})) add({ name, range, from, optional: false });
+      for (const [name, range] of Object.entries(version.optionalDependencies ?? {})) add({ name, range, from, optional: true });
       for (const [name, range] of Object.entries(version.peerDependencies ?? {})) {
-        if (!version.peerDependenciesMeta?.[name]?.optional) queue.push({ name, range, from, optional: false });
+        if (!version.peerDependenciesMeta?.[name]?.optional) add({ name, range, from, optional: false });
       }
     }
 

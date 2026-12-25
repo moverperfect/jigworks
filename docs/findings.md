@@ -1071,7 +1071,29 @@ On 2026-11-09 after #119's deploy (`73941cc`, and docs since, at `c618c87`), fro
 
 ### Found along the way
 
-- **Resolving one Package at a time** is most of an install, cache or not. Fetching the documents a round needs at the same time would likely save more than the cache does. Not looked into.
+- **Resolving one Package at a time** is most of an install, cache or not. Fetching the documents a round needs at the same time would likely save more than the cache does. It does ("Documents side by side", below).
+
+### Documents side by side
+
+**Verdict: yes, locally.** An install now asks for the documents of everything a version needs as soon as it chooses that version, six at a time, where it asked for one after another. It also sorts each Package's versions once, which was half of resolving's CPU. The same documents are fetched, and the same versions and warnings come out. Not measured deployed yet.
+
+- **Resolving,** in Node on 2026-12-25, against the npm registry's answers recorded once and replayed with a fixed delay and six connections, three runs each (one for 200 ms before):
+
+| Manifest | Delay per request | Before | After |
+| --- | ---: | ---: | ---: |
+| `large`: 121 Packages | 30 ms | 4,244–4,477 ms | 842–926 ms |
+| `large`: 121 Packages | 200 ms | 25,100 ms | about 4,500 ms |
+| Worker + React Template: 7 Packages | 30 ms | 411–517 ms | 199–292 ms |
+
+- **Whole installs,** under `wrangler dev` the same day, with the real registry and the Package cache warm, three rounds taking turns between the two versions, as the API caller saw them:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Create a Worker + React Workspace | 886–965 ms | 622–772 ms |
+| Add zod to it | 548–658 ms | 412–528 ms |
+| Save a `package.json` with the UI kit and charts: 120 Packages | 4,461–5,390 ms | 1,996–2,182 ms |
+
+- **When the registry fails,** the documents still waiting aren't asked for, and the install fails with the first error, as before.
 
 ## Schedules (#107)
 
