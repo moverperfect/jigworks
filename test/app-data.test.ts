@@ -930,7 +930,10 @@ describe("an app's alarms (ADR 0021)", () => {
     expect(rings.length).toBeLessThanOrEqual(4);
   });
 
-  it("rings due alarms a few at a time, so one slow alarm() doesn't hold up the rest past its deadline", async () => {
+  // These four mostly wait on the 5-second deadline, each on a Workspace of its
+  // own, so they wait together. vitest runs neighbouring concurrent tests as a group.
+  // Their alarms are 3 seconds ahead, so the app host can be held off before they're due.
+  it.concurrent("rings due alarms a few at a time, so one slow alarm() doesn't hold up the rest past its deadline", async () => {
     const workspace = await alarmWorkspace("Alarms Backlog");
     const host = await appHostOf(workspace.id);
     // Due first, and slower than the deadline.
@@ -950,10 +953,10 @@ describe("an app's alarms (ADR 0021)", () => {
     expect(logs).toContainEqual(expect.objectContaining({ level: "exception", message: "The alarm of PINGER didn't finish within 5 seconds." }));
   });
 
-  it("waits on for a ring past its deadline, without ringing it again, and logs how it ended", async () => {
+  it.concurrent("waits on for a ring past its deadline, without ringing it again, and logs how it ended", async () => {
     const workspace = await alarmWorkspace("Alarms Late");
     const host = await appHostOf(workspace.id);
-    const at = JSON.parse(await inPreview(workspace.id, "/set?ms=0&slow=8000&fail")) as number;
+    const at = JSON.parse(await inPreview(workspace.id, "/set?ms=3000&slow=8000&fail")) as number;
     // Held off, so only the pool's helper runs it.
     await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + 100 - Date.now())));
@@ -974,10 +977,10 @@ describe("an app's alarms (ADR 0021)", () => {
     expect(JSON.parse(await inPreview(workspace.id, "/state"))).toEqual({ rings: [rang("v1")], alarm: expect.any(Number) });
   });
 
-  it("doesn't ring an instance again while its alarm() runs on past the deadline, even once it has set the next", async () => {
+  it.concurrent("doesn't ring an instance again while its alarm() runs on past the deadline, even once it has set the next", async () => {
     const workspace = await alarmWorkspace("Alarms Overlap");
     const host = await appHostOf(workspace.id);
-    const at = JSON.parse(await inPreview(workspace.id, "/set?ms=0&repeat=1&every=0&slow=9000")) as number;
+    const at = JSON.parse(await inPreview(workspace.id, "/set?ms=3000&repeat=1&every=0&slow=9000")) as number;
     await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + 100 - Date.now())));
     const started = Date.now();
@@ -989,7 +992,7 @@ describe("an app's alarms (ADR 0021)", () => {
     expect((await ringsOf(() => inPreview(workspace.id, "/state"), 2)).rings).toHaveLength(2);
   });
 
-  it("starts no ring once a wake has run for the deadline, and wakes again for the rest", async () => {
+  it.concurrent("starts no ring once a wake has run for the deadline, and wakes again for the rest", async () => {
     const workspace = await alarmWorkspace("Alarms Long Wake");
     const host = await appHostOf(workspace.id);
     const names = ["1", "2", "3", "4", "5", "6", "7", "8"];
