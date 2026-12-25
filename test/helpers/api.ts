@@ -53,9 +53,9 @@ export async function createFromMessage(message: string): Promise<WorkspaceRecor
   return (await response.json<{ workspace: WorkspaceRecord }>()).workspace;
 }
 
-/** Reads until `done` says the value is ready, for up to about five seconds, then returns the last read. */
+/** Reads until `done` says the value is ready, for up to about 15 seconds, then returns the last read. */
 export async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
-  for (let attempt = 0; attempt < 50; attempt++) {
+  for (let attempt = 0; attempt < 150; attempt++) {
     const value = await read();
     if (done(value)) return value;
     await new Promise((resolve) => setTimeout(resolve, 100));

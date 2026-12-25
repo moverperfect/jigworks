@@ -58,6 +58,8 @@ describe("a Workspace's files", () => {
 
   it.each(["src/missing.ts", "attachments/photo.txt", "..%2Fescape.ts"])("answers 404 for %s", async (path) => {
     const workspace = await create("Missing");
+    // There, but the Conversation's, so not one of the Workspace's files.
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), (instance) => instance.workspace.writeFile("/attachments/photo.txt", "a photo"));
     const response = await call(`/api/workspaces/${workspace.id}/files/${path}`);
     expect(response.status).toBe(404);
     await response.text();

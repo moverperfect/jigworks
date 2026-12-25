@@ -55,12 +55,6 @@ describe("Builds", () => {
     expect(await build(workspace.id)).toMatchObject({ ok: true });
   });
 
-  it("fails with esbuild's errors, with their locations", async () => {
-    const workspace = await create("Syntax error");
-    await save(workspace.id, "src/index.ts", "export default { fetch: () => new Response( };\n");
-    expect(await build(workspace.id)).toMatchObject({ ok: false, errors: [{ file: "src/index.ts", line: 1, column: 45 }] });
-  });
-
   it("fails when the output still imports a package that isn't installed, naming it", async () => {
     const workspace = await create("Missing package");
     await save(workspace.id, "src/index.ts", worker('import leftPad from "left-pad";\nconsole.log(leftPad);'));

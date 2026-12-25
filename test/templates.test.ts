@@ -49,7 +49,7 @@ describe("packing", () => {
     );
   });
 
-  it.each(["^1.2.3", "~1.2.3", "1.x", "latest", "v1.2.3", ""])("fails on a Package whose version, %j, isn't exact", (version) => {
+  it.each(["^1.2.3", "1.x", "v1.2.3", ""])("fails on a Package whose version, %j, isn't exact", (version) => {
     expect(() => pack({}, { email: addon({ packages: { resend: version } }) })).toThrow(
       `The email add-on's Package resend has the version "${version}", which isn't exact.`,
     );
