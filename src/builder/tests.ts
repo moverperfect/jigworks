@@ -6,8 +6,7 @@ import { DecodedMap, getOriginalPosition } from "@vitest/utils/source-map";
 import { init as initLexer } from "es-module-lexer/js";
 import { fromBase64 } from "../shared/base64";
 import type { BuildProblem } from "../shared/build-report";
-import { parseJsonc } from "../shared/jsonc";
-import { bundlerFiles, esbuildProblems, missingImports, type Snapshot } from "./bundling";
+import { bundlerFiles, esbuildProblems, missingImports, wranglerConfig, type Snapshot } from "./bundling";
 
 /** The tests' bundle, for the Tester (ADR 0017). */
 export interface TestBundle {
@@ -33,11 +32,13 @@ const inlineSourceMap = "\n//# sourceMappingURL=data:application/json;base64,";
  * tests the platform's `vitest`.
  */
 export async function bundleTests(snapshot: Snapshot, testFiles: string[], virtualModules: Record<string, string>): Promise<TestBundleResult> {
-  const files = bundlerFiles(snapshot);
+  const read = wranglerConfig(snapshot);
+  if (read.problem) return { ok: false, errors: [read.problem] };
+  const { config } = read;
+  const files = bundlerFiles(snapshot, config);
   files[testsEntry] = `export const files = {\n${testFiles
     .map((path) => `  ${JSON.stringify(path)}: () => import(${JSON.stringify(`./${path}`)}),`)
     .join("\n")}\n};\n`;
-  const config = (parseJsonc(snapshot.get("wrangler.jsonc") ?? "{}") ?? {}) as { compatibility_date?: string; compatibility_flags?: string[] };
   let code: string;
   try {
     const worker = await createWorker({

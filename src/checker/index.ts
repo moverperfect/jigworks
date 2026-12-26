@@ -51,14 +51,18 @@ export function check(
 /** The tsconfig files a Check of this snapshot covers. */
 export function projectsOf(snapshot: Snapshot): string[] {
   const config = parseJsonc(snapshot.get("tsconfig.json") ?? "") as
-    | { files?: unknown[]; references?: { path?: string }[] }
+    | { files?: unknown[]; references?: unknown }
+    | null
     | undefined;
-  const references = config?.references?.map((reference) => reference.path).filter((path) => typeof path === "string");
-  if (config?.files?.length === 0 && references && references.length > 0) {
-    return references.map((path) => {
+  const references: unknown[] = Array.isArray(config?.references) ? config.references : [];
+  const paths = references.map((reference) => (reference as { path?: unknown } | null)?.path).filter((path) => typeof path === "string");
+  if (config?.files?.length === 0 && paths.length > 0) {
+    const projects = paths.map((path) => {
       const relative = path.replace(/^\.\//, "");
       return relative.endsWith(".json") ? relative : `${relative.replace(/\/$/, "")}/tsconfig.json`;
     });
+    // With a reference that names no project, the root project is checked too, for whatever ts-rust makes of it.
+    return paths.length === references.length ? projects : [...projects, "tsconfig.json"];
   }
   return ["tsconfig.json"];
 }

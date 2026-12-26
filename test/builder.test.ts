@@ -1,10 +1,11 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { build, type FileSource, type Snapshot } from "../src/builder";
-import { bundledStream, bundlingVersion, filesOf, snapshotFrom } from "../src/builder/bundling";
+import { bundledStream, bundlerFiles, bundlingVersion, filesOf, snapshotFrom } from "../src/builder/bundling";
 import { hashOf, nameOf, tailwindVersion } from "../src/builder/hash";
 import { cachingBuilder, isolatedBuilder, tooBigToBuild } from "../src/builder/isolated";
 import builderWorker from "../src/generated/builder-worker.txt";
+import { bundleTests } from "../src/builder/tests";
 import testBundler from "../src/generated/test-bundler.txt";
 
 const project = (source: string) =>
@@ -34,6 +35,43 @@ describe("build", () => {
       compatibilityFlags: ["nodejs_compat"],
       vars: { GREETING: "Hello" },
     });
+  });
+
+  it.each([
+    ['{ "name": "app" "main": "src/index.ts" }', "wrangler.jsonc isn't valid JSON."],
+    ["", "wrangler.jsonc isn't valid JSON."],
+    ['["src/index.ts"]', "wrangler.jsonc isn't a JSON object."],
+    ["null", "wrangler.jsonc isn't a JSON object."],
+    ['{ "compatibility_flags": "nodejs_compat" }', 'compatibility_flags in wrangler.jsonc must be a list of names, such as ["nodejs_compat"].'],
+    ['{ "compatibility_date": 20261001 }', 'compatibility_date in wrangler.jsonc must be a date in quotes, such as "2026-10-01".'],
+  ])("fails when wrangler.jsonc is %j, saying why, and so do the tests", async (text, message) => {
+    const files = project('export default { fetch: () => new Response("hi") };').set("wrangler.jsonc", text);
+    const errors = [{ message, file: "wrangler.jsonc", line: null, column: null }];
+    expect(await build(files)).toMatchObject({ ok: false, errors });
+    expect(await bundleTests(files, [], {})).toEqual({ ok: false, errors });
+  });
+
+  it("builds the entry point wrangler.jsonc names, trailing comma and all, whatever other files say", async () => {
+    const files = new Map([
+      ["package.json", '{ "name": "app" }'],
+      ["wrangler.jsonc", '{ "main": "src/server/index.ts", "assets": null, }'],
+      ["wrangler.json", '{ "main": "src/other.ts" }'],
+      ["wrangler.toml", 'main = "src/other.ts"'],
+      ["src/server/index.ts", 'export default { fetch: () => new Response("the app") };'],
+      ["src/index.ts", 'export default { fetch: () => new Response("another") };'],
+      ["src/other.ts", 'export default { fetch: () => new Response("another") };'],
+    ]);
+    const result = await build(files);
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    expect(result.modules[result.mainModule]).toContain("the app");
+    expect(result.assetSettings).toEqual({ notFoundHandling: "none", runWorkerFirst: false });
+  });
+
+  it("gives the bundler only the settings the platform reads too", () => {
+    // worker-bundler takes compatibilityFlags as well, and the platform doesn't.
+    const settings = { main: "src/index.ts", compatibility_date: "2026-10-01", compatibility_flags: ["nodejs_compat"] };
+    const files = bundlerFiles(project(""), { ...settings, compatibilityFlags: ["nodejs_als"], vars: {} });
+    expect(JSON.parse(files["wrangler.jsonc"]!)).toEqual(settings);
   });
 
   it("fails when the output still imports a Package that isn't in the Workspace", async () => {
