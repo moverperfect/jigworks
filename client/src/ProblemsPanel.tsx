@@ -59,10 +59,11 @@ export function ProblemsPanel({
   const id = useId();
   const { report, reportTookMs, checking, error, build, buildTookMs, building, buildError } = checks;
 
-  // A Check always runs when the page opens, so with no report and no error one is on its way.
-  let status: ReactNode = "Checking…";
-  if (!checking && error) status = "The Check didn't run";
-  else if (!checking && report) {
+  // Before the app has started there are no files, so no Check runs.
+  let status: ReactNode = "Nothing to check yet";
+  if (checking) status = "Checking…";
+  else if (error) status = "The Check didn't run";
+  else if (report) {
     status = (
       <>
         Checked at <time dateTime={report.ranAt}>{formatTime(report.ranAt)}</time>

@@ -2,7 +2,7 @@ import type { UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import {
   agentMessageBlocks,
-  appStartedIn,
+  appStartsIn,
   describeRetry,
   describeTool,
   describeToolCall,
@@ -398,8 +398,14 @@ describe("starting the app", () => {
   const agent = (...parts: Part[]): UIMessage => ({ id: "2", role: "assistant", parts });
 
   it("is seen once start_app has finished, so the page can show the app's name while the Turn goes on", () => {
-    expect(appStartedIn([developer])).toBe(false);
-    expect(appStartedIn([developer, agent(tool("start_app", { template: "worker-react", name: "Sunday Runs" }, "input-available"))])).toBe(false);
-    expect(appStartedIn([developer, agent(tool("start_app", { template: "worker-react", name: "Sunday Runs" }), tool("write", {}))])).toBe(true);
+    expect(appStartsIn([developer])).toBe(0);
+    expect(appStartsIn([developer, agent(tool("start_app", { template: "worker-react", name: "Sunday Runs" }, "input-available"))])).toBe(0);
+    expect(appStartsIn([developer, agent(tool("start_app", { template: "worker-react", name: "Sunday Runs" }), tool("write", {}))])).toBe(1);
+  });
+
+  it("is seen again when a later Turn starts the app afresh, after the Turn that started it was undone", () => {
+    const start = agent(tool("start_app", { template: "worker-react", name: "Sunday Runs" }));
+    expect(appStartsIn([developer, start, developer])).toBe(1);
+    expect(appStartsIn([developer, start, developer, start])).toBe(2);
   });
 });

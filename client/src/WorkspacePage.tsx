@@ -11,7 +11,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { ApiError, getDeployment, getWorkspace, listFiles, type Workspace } from "./api";
-import { appStartedIn, turnProgress } from "./agentMessage";
+import { appStartsIn, turnProgress } from "./agentMessage";
 import { appAreaState, problemsNote } from "./appArea";
 import { AppName } from "./AppName";
 import { ConversationPanel } from "./ConversationPanel";
@@ -161,7 +161,10 @@ function WorkspaceView({
 
   const conversationPanel = useRef<HTMLDivElement>(null);
   const focusTab = (which: Tab) => document.getElementById(`${pageId}-${which}-tab`)?.focus();
-  // From the end of a Turn until a new successful Build arrives: the Preview's Build when the Turn ended. Null when not waiting.
+  // The Preview's Build before the running Turn, or undefined until the page has read the Preview. A read of the
+  // Preview during a Turn doesn't move it: it can show the Turn's own Build before its end arrives on the socket.
+  const goodHashBeforeTurn = useRef<string | null | undefined>(undefined);
+  // From the end of a Turn until a new successful Build arrives: the Preview's Build before the Turn. Null when not waiting.
   const waitingForBuild = useRef<{ goodHash: string | null } | null>(null);
 
   // When a Turn ends, show what the Agent changed: the files, the open file and the Turn's Check, Build and tests.
@@ -170,7 +173,11 @@ function WorkspaceView({
   const seenTurnKey = useRef<string | null>(null);
   const findName = useEffectEvent(lookForName);
   const onTurnEnd = useEffectEvent(() => {
-    waitingForBuild.current = { goodHash: preview.goodHash };
+    const lastTurn = state?.lastTurn;
+    // Before the Turn that started the app there was no Build, though the page may have read the Preview only since.
+    const before = workspace.template === null ? null : goodHashBeforeTurn.current;
+    // An undone Turn's own Builds may show here too, but it changed nothing.
+    waitingForBuild.current = lastTurn?.restored ? null : { goodHash: before === undefined ? preview.goodHash : before };
     // An empty list is from before the app started, so if this read fails, it isn't one to keep.
     if (files.state.status === "ready" && files.state.data.length === 0) files.retry();
     else files.reload();
@@ -178,12 +185,12 @@ function WorkspaceView({
     // The stored reports are the Turn's own Check and Build, unless either didn't run.
     // A Build always follows a Check, so a missing Build runs both. Before the app
     // has started there's nothing to check.
-    const lastTurn = state?.lastTurn;
     if (lastTurn?.noApp) {
-      // Undoing the Turn that started the app took its Preview with it (ADR 0018), which isn't a change to show.
+      // Undoing the Turn that started the app took its Preview and its reports with it (ADR 0018).
       if (lastTurn.restored) {
-        waitingForBuild.current = null;
         preview.forget();
+        checks.forget();
+        tests.forget();
       }
       return;
     }
@@ -198,14 +205,15 @@ function WorkspaceView({
     if (turnKey === null || turnKey === previous || locked) return;
     // Also when the page first sees the Conversation: a first Turn may have named the app before the socket connected.
     findName();
-    if (previous !== null) onTurnEnd();
+    // That Turn's end is news too, as the page read everything else before the app started.
+    if (previous !== null || (state?.lastTurn && workspace.template === null)) onTurnEnd();
   }, [turnKey, locked]);
 
-  // The first Turn goes on after naming the app, so the header shows the name from then.
-  const appStarted = appStartedIn(conversation.messages);
+  // The Turn that starts the app goes on after naming it, so the header shows the name from then.
+  const appStarts = appStartsIn(conversation.messages);
   useEffect(() => {
-    if (appStarted) findName();
-  }, [appStarted]);
+    if (appStarts > 0) findName();
+  }, [appStarts]);
 
   // A Turn changed the app when a new Build succeeded, so bring the App tab forward to show it.
   // Focus left in the Conversation would be hidden with it, so it moves to the App tab.
@@ -219,7 +227,14 @@ function WorkspaceView({
     if (!waiting || preview.goodHash === waiting.goodHash) return;
     waitingForBuild.current = null;
     onAppChanged();
-  }, [preview.goodHash]);
+  }, [preview.goodHash, turnKey]);
+  // After the effects above, which need the Build from before the Turn when its end arrives.
+  const previewRead = preview.info.status === "ready";
+  // A Build this page asked for, as after a save, isn't the Turn's, though it can finish during one.
+  const ownBuild = checks.buildTookMs !== null && checks.build?.hash === preview.goodHash;
+  useEffect(() => {
+    if (previewRead && (conversation.idle || ownBuild || goodHashBeforeTurn.current === undefined)) goodHashBeforeTurn.current = preview.goodHash;
+  }, [previewRead, conversation.idle, ownBuild, preview.goodHash]);
 
   // Changing between the app and its code swaps the button that did it for the one that changes back.
   const showCodeButton = useRef<HTMLButtonElement>(null);

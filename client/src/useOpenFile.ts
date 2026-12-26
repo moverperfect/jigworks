@@ -28,6 +28,7 @@ export interface OpenFile {
   saveError: ApiError | null;
   /** Opens a file once any save in progress is done, asking first if the open file has unsaved changes. */
   open(path: string, cursor?: CursorTarget): Promise<void>;
+  /** Saves the open file, asking first if someone else changed it since it was read. */
   save(): Promise<void>;
   /** Reads the open file again, such as after a Turn, unless it has unsaved changes. */
   reload(): Promise<void>;
@@ -51,8 +52,14 @@ export function useOpenFile(
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const openRequest = useRef(0);
+  // The path last asked for, which may be the open file's again while another waits for a save.
+  const wanted = useRef<string | null>(null);
+  // The open file's text as this page last read or saved it.
+  const stored = useRef("");
   // Saves run one after another, and opening a file waits for them.
   const saves = useRef<Promise<void>>(Promise.resolve());
+  // How often the Developer chose not to save over a changed file, which answers for the saves already waiting too.
+  const declined = useRef(0);
 
   useEffect(() => {
     const created = createFileEditor(editorHost.current!, setDirty);
@@ -74,6 +81,7 @@ export function useOpenFile(
   async function open(path: string, cursor?: CursorTarget) {
     const current = editor.current;
     if (!current) return;
+    wanted.current = path;
     if (path === current.path()) {
       if (cursor) current.moveTo(cursor.line, cursor.column);
       return;
@@ -81,7 +89,7 @@ export function useOpenFile(
     const request = ++openRequest.current;
     // A save in progress finishes first, so its outcome is shown with its own file.
     await saves.current;
-    if (request !== openRequest.current || editor.current !== current) return;
+    if (request !== openRequest.current || wanted.current !== path || editor.current !== current) return;
     const openPath = current.path();
     if (openPath !== null && current.isDirty() && !confirm(`${openPath} has unsaved changes. Discard them and open ${path}?`)) {
       return;
@@ -95,6 +103,7 @@ export function useOpenFile(
       const text = await readFile(id, path);
       if (request !== openRequest.current || editor.current !== current) return;
       current.open(path, text);
+      stored.current = text;
       // Show the editor before moving to the problem, so it can scroll and take focus.
       flushSync(() => setOpened({ path, status: "open" }));
       if (cursor) current.moveTo(cursor.line, cursor.column);
@@ -114,18 +123,23 @@ export function useOpenFile(
     try {
       const text = await readFile(id, path);
       // Edits made while it loaded are kept.
-      if (stillOpen() && !current.isDirty() && current.replace(text)) setSaved(false);
+      if (!stillOpen() || current.isDirty()) return;
+      stored.current = text;
+      if (current.replace(text)) setSaved(false);
     } catch (caught) {
-      if (!stillOpen()) return;
+      const error = toApiError(caught);
+      // While the platform can't be reached, the file stays as it was.
+      if (!stillOpen() || error.canRetry) return;
       // Such as the Agent having deleted it.
       current.close();
       setSaved(false);
-      setOpened({ path, status: "failed", error: toApiError(caught) });
+      setOpened({ path, status: "failed", error });
     }
   }
 
   function save(): Promise<void> {
-    saves.current = saves.current.then(saveOnce);
+    const before = declined.current;
+    saves.current = saves.current.then(() => (before === declined.current ? saveOnce() : undefined));
     return saves.current;
   }
 
@@ -136,7 +150,19 @@ export function useOpenFile(
     const { doc, text } = current.snapshot();
     setSaving(true);
     try {
+      // A Turn started from another tab, or a save there, may have changed the file under these edits.
+      const now = await readFile(id, path).catch((caught: unknown) => (toApiError(caught).status === 404 ? null : Promise.reject(caught)));
+      // The Developer left the page meanwhile, without their edits.
+      if (editor.current !== current) return;
+      if (now !== stored.current && now !== text) {
+        const question = `${path} has been changed or deleted somewhere else since you opened it. Save your version over it?`;
+        if (!confirm(question)) {
+          declined.current += 1;
+          return;
+        }
+      }
       await writeFile(id, path, text);
+      stored.current = text;
       current.markSaved(path, doc);
       setSaved(true);
       setSaveError(null);

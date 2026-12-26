@@ -151,11 +151,15 @@ export function openQuestion(messages: UIMessage[], idle: boolean): Question | n
   return null;
 }
 
-/** Whether the Agent's `start_app` call has finished, so the app has its name although the Turn goes on. */
-export function appStartedIn(messages: UIMessage[]): boolean {
-  return messages.some((message) =>
-    message.parts.some((part) => isToolUIPart(part) && getToolName(part) === "start_app" && part.state === "output-available"),
-  );
+/**
+ * How many of the Agent's `start_app` calls have finished. Each gives the app
+ * its name although the Turn goes on, and one from a Turn that was undone
+ * stays in the Conversation (ADR 0018), so a later start adds to it.
+ */
+export function appStartsIn(messages: UIMessage[]): number {
+  return messages
+    .flatMap((message) => message.parts)
+    .filter((part) => isToolUIPart(part) && getToolName(part) === "start_app" && part.state === "output-available").length;
 }
 
 /**

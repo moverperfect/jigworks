@@ -17,6 +17,7 @@ export interface Checks {
    * report. The platform can't time a Check itself (see the check route).
    */
   reportTookMs: number | null;
+  /** Whether a Check is running, or about to as the page opens. */
   checking: boolean;
   /** Why the last Check failed. */
   error: ApiError | null;
@@ -33,6 +34,8 @@ export interface Checks {
   checkNow(): void;
   /** Shows the stored reports, such as those from the Check and Build that end each Turn. */
   showLatest(): void;
+  /** Takes the reports away, with any on their way, after undoing the Turn that started the app they were of. */
+  forget(): void;
 }
 
 interface Shown<T> {
@@ -51,11 +54,12 @@ const newer = <T extends Shown<{ ranAt: string }>>(old: T | null, next: T): T =>
  */
 export function useChecks(id: string, started: boolean): Checks {
   const [shown, setShown] = useState<(Shown<CheckReport> & { isCurrent: boolean }) | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [checking, setChecking] = useState(started);
   const [error, setError] = useState<ApiError | null>(null);
   const [shownBuild, setShownBuild] = useState<Shown<BuildReport> | null>(null);
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState<ApiError | null>(null);
+  const [forgotten, setForgotten] = useState(0);
   const scheduler = useRef<CheckScheduler | null>(null);
   const loadLatest = useRef<(() => Promise<void>) | null>(null);
   const saves = useRef(0);
@@ -119,7 +123,7 @@ export function useChecks(id: string, started: boolean): Checks {
       // The Check and Build that follow show their own errors.
       .catch(() => {})
       .finally(() => {
-        if (current && started) checks.checkNow();
+        if (current && started && forgotten === 0) checks.checkNow();
       });
 
     return () => {
@@ -128,7 +132,7 @@ export function useChecks(id: string, started: boolean): Checks {
       scheduler.current = null;
       loadLatest.current = null;
     };
-  }, [id]);
+  }, [id, forgotten]);
 
   return {
     report: shown?.report ?? null,
@@ -148,6 +152,16 @@ export function useChecks(id: string, started: boolean): Checks {
     showLatest() {
       // If the stored reports can't be read, a Check and Build make new ones.
       loadLatest.current?.().catch(() => scheduler.current?.checkNow());
+    },
+    forget() {
+      // Starts afresh, so whatever is running for the app that went ends unseen.
+      setForgotten((count) => count + 1);
+      setShown(null);
+      setChecking(false);
+      setError(null);
+      setShownBuild(null);
+      setBuilding(false);
+      setBuildError(null);
     },
   };
 }
