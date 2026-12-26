@@ -244,6 +244,39 @@ describe("a Deployment", () => {
     expect(previewed).toEqual([expect.objectContaining({ slot: "preview", message: "deployed" })]);
   });
 
+  it("tells a visitor only that it failed when its code throws, and keeps the error in its logs", async () => {
+    const workspace = await create("Deployment Throws");
+    await save(workspace.id, "src/index.ts", 'export default { fetch: () => { throw new Error("the list is missing"); } };\n');
+    await build(workspace.id);
+    const { url } = await (await publish(workspace.id)).json<Deployment>();
+    const response = await open(url);
+    expect(response.status).toBe(500);
+    expect(await response.text()).toBe("This app ran into a problem.");
+    const host = env.APP_HOSTS.getByName(labelOf(new URL(url).hostname));
+    const logs = await waitFor(() => host.logs("deployment"), (lines) => lines.length > 0);
+    expect(logs[0]).toMatchObject({ level: "exception", message: "Error: the list is missing" });
+    // The Preview is for its Developer and the Agent, who need the error.
+    expect(await env.WORKSPACES.getByName(workspace.id).requestPreview({ method: "GET", path: "/" })).toMatchObject({
+      status: 500,
+      body: "The app threw an error: Error: the list is missing",
+    });
+  });
+
+  it("keeps nothing that arrives in its logs once its Workspace is deleted", async () => {
+    const workspace = await create("Deployment Deleted Midway");
+    await build(workspace.id);
+    const { url } = await (await publish(workspace.id)).json<Deployment>();
+    const host = env.APP_HOSTS.getByName(labelOf(new URL(url).hostname));
+    expect((await call(`/api/workspaces/${workspace.id}`, { method: "DELETE", body: { confirmName: workspace.name } })).status).toBe(204);
+    // As from a request that was still running.
+    await host.log("deployment", "server", [{ level: "log", message: "late" }]);
+    expect(
+      await runInDurableObject(host, (_instance, state) =>
+        state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'").toArray(),
+      ),
+    ).toEqual([]);
+  });
+
   it("goes when its Workspace is deleted", async () => {
     const workspace = await create("Deployment Deleted");
     await build(workspace.id);
