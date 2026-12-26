@@ -57,7 +57,7 @@
     "ACCESS_TEAM_DOMAIN": "moverperfect.cloudflareaccess.com",
     "ACCESS_AUD": "43b91065b96e9ac3ef54698ea8a7bb1b4f07604502f80ed4dba375e610cf359e",
     // Apps live on a domain of their own, behind their own Access application
-    // (ADR 0012). Both are used from ticket 08 on.
+    // (ADR 0012).
     "APPS_DOMAIN": "jigworks.app",
     "APPS_ACCESS_AUD": "50f3610a9815281e06ff9f0918fed58fa2e4f91f38444db6d36171c9dec95332",
     // Whether the apps' Access application lets everyone open Deployments, so
