@@ -144,11 +144,11 @@ export async function build(contents: ReadonlyMap<string, FileContent>, hash?: s
   await initLexer();
   const missing = [
     ...Object.entries(modules).flatMap(([name, module]) =>
-      missingImports(typeof module === "string" ? module : (module.js ?? "")).map((specifier) => ({ name, specifier })),
+      missingImports(typeof module === "string" ? module : (module.js ?? "")).map(({ specifier }) => ({ name, specifier })),
     ),
     ...clientBundles.flatMap((path) => {
       const code = assets[path.startsWith("/") ? path : `/${path}`];
-      return typeof code === "string" ? missingImports(code, { browser: true }).map((specifier) => ({ name: path, specifier })) : [];
+      return typeof code === "string" ? missingImports(code, { browser: true }).map(({ specifier }) => ({ name: path, specifier })) : [];
     }),
   ];
   if (missing.length > 0) {

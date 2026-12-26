@@ -148,7 +148,15 @@ class FakeTimers {
     const now = this.#clock?.now ?? Date.now();
     this.restore();
     const toFake = Object.keys(this.#timers.timers).filter((name) => name !== "nextTick" && name !== "queueMicrotask");
-    this.#clock = this.#timers.install({ now, toFake: toFake as Config["toFake"], ignoreMissingTimers: true, ...config });
+    // The last two are vitest's defaults, which fake-timers' own differ from.
+    this.#clock = this.#timers.install({
+      now,
+      toFake: toFake as Config["toFake"],
+      ignoreMissingTimers: true,
+      loopLimit: 10_000,
+      shouldClearNativeTimers: true,
+      ...config,
+    });
   }
 
   restore(): void {

@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { countProblems, summariseTests, testProblems } from "../client/src/problems";
-import { describeTests } from "../src/agent";
+import { describeBuild, describeCheck, describeTests } from "../src/agent";
 import { filesOf } from "../src/builder/bundling";
 import { bundleTests, type TestBundle } from "../src/builder/tests";
 import { testReportWithin, type TestFileReport, type TestReport } from "../src/shared/test-report";
@@ -117,6 +117,21 @@ describe("the Tester", () => {
         "  expect(resolved).toBe(true);",
         "});",
         "",
+        'it("runs thousands of timers, and clears a real one set before", async () => {',
+        "  const real = vi.fn();",
+        "  const timer = setTimeout(real, 20);",
+        "  vi.useFakeTimers();",
+        "  clearTimeout(timer);",
+        "  let left = 5_000;",
+        "  const next = () => void (--left > 0 && setTimeout(next, 1));",
+        "  setTimeout(next, 1);",
+        "  vi.runAllTimers();",
+        "  expect(left).toBe(0);",
+        "  vi.useRealTimers();",
+        "  await new Promise((resolve) => setTimeout(resolve, 50));",
+        "  expect(real).not.toHaveBeenCalled();",
+        "});",
+        "",
         'it("waits for real time with the timers back", async () => {',
         "  await new Promise((resolve) => setTimeout(resolve, 5));",
         "  expect(vi.isFakeTimers()).toBe(false);",
@@ -129,6 +144,7 @@ describe("the Tester", () => {
       ["records calls", "passed", undefined],
       ["spies on a method", "passed", undefined],
       ["moves time on", "passed", undefined],
+      ["runs thousands of timers, and clears a real one set before", "passed", undefined],
       ["waits for real time with the timers back", "passed", undefined],
     ]);
   });
@@ -326,6 +342,17 @@ describe("a Workspace's tests", () => {
   });
 });
 
+describe("a problem with a whole file, as the Agent reads it", () => {
+  it("names the file, with no line", () => {
+    const place = { file: "wrangler.jsonc", line: null, column: null };
+    const build = { ranAt: "", ok: false, hash: "", cached: false, warnings: [], errors: [{ message: "It isn't valid JSON.", ...place }, { message: "Unexpected }", file: "src/a.ts", line: 2, column: 3 }] };
+    expect(describeBuild(build)).toBe("The Build failed:\n/wrangler.jsonc: It isn't valid JSON.\n/src/a.ts:2:3: Unexpected }");
+    const problem = { ...place, endLine: null, endColumn: null, code: 5023, severity: "error" as const, message: "Unknown option.", project: "tsconfig.json" };
+    const check = { ranAt: "", projects: [], problems: [problem], counts: { error: 1, warning: 0, suggestion: 0, message: 0 }, packages: { state: "installed" as const, packages: [], warnings: [], error: null } };
+    expect(describeCheck(check)).toBe("/wrangler.jsonc error TS5023: Unknown option.");
+  });
+});
+
 describe("bundling the tests", () => {
   it("fails with the Build's errors when a test imports what isn't there", async () => {
     const snapshot = workspace({ "src/index.test.ts": 'import { it } from "vitest";\nimport { missing } from "./missing";\nit("x", () => missing());\n' });
@@ -333,6 +360,17 @@ describe("bundling the tests", () => {
     expect(result).toEqual({
       ok: false,
       errors: [{ file: "src/index.test.ts", line: 2, column: 25, message: 'The tests import "./missing", which isn\'t in the Workspace or its Packages' }],
+    });
+  });
+
+  it("points at the import, not at the same text elsewhere", async () => {
+    const snapshot = workspace({
+      "src/a.test.ts": 'import { it } from "vitest";\nconst wanted = "./gone";\nit("x", () => wanted);\n',
+      "src/b.test.ts": 'import { it } from "vitest";\nimport { gone } from "./gone";\nit("y", () => gone());\n',
+    });
+    expect(await bundleTests(snapshot, ["src/a.test.ts", "src/b.test.ts"], { vitest: vitestModule })).toMatchObject({
+      ok: false,
+      errors: [{ file: "src/b.test.ts", line: 2, column: 22 }],
     });
   });
 

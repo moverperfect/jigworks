@@ -15,11 +15,11 @@ const noSettings: AssetSettings = { notFoundHandling: "none", runWorkerFirst: fa
 export function assetResponse(request: Request, build: Partial<AppAssets>): Response | null {
   const { assets = {}, assetManifest = {}, assetSettings = noSettings } = build;
   if (request.method !== "GET" && request.method !== "HEAD") return null;
-  let pathname: string;
+  let { pathname } = new URL(request.url);
   try {
-    pathname = decodeURIComponent(new URL(request.url).pathname);
+    pathname = decodeURIComponent(pathname);
   } catch {
-    return null;
+    // A % that's no escape, as in a link to a file named 100%.css, stands for itself.
   }
   if (runsWorkerFirst(pathname, assetSettings.runWorkerFirst)) return null;
   const tried = pathname.endsWith("/") ? [`${pathname}index.html`] : [pathname, `${pathname}.html`, `${pathname}/index.html`];

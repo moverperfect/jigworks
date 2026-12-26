@@ -59,24 +59,24 @@ export async function bundleTests(snapshot: Snapshot, testFiles: string[], virtu
     return { ok: false, errors: esbuildProblems(error) };
   }
   await initLexer();
-  const at = code.lastIndexOf(inlineSourceMap);
+  const mapAt = code.lastIndexOf(inlineSourceMap);
   // The Tester needs only the mappings, so the sources, most of the map, go.
-  const { sourcesContent: _, ...sourceMap } = at === -1 ? {} : JSON.parse(new TextDecoder().decode(fromBase64(code.slice(at + inlineSourceMap.length).trim())));
+  const { sourcesContent: _, ...sourceMap } = mapAt === -1 ? {} : JSON.parse(new TextDecoder().decode(fromBase64(code.slice(mapAt + inlineSourceMap.length).trim())));
   // The bundle is one module, so a relative import left in it wasn't found either.
   const missing = missingImports(code, { relative: true });
   if (missing.length > 0) {
     const map = new DecodedMap(sourceMap, "/");
     return {
       ok: false,
-      errors: missing.map((specifier) => ({
+      errors: missing.map(({ specifier, at }) => ({
         message: `The tests import "${specifier}", which isn't in the Workspace or its Packages`,
-        ...placeInBundle(code, code.indexOf(JSON.stringify(specifier)), map),
+        ...placeInBundle(code, at, map),
       })),
     };
   }
   return {
     ok: true,
-    code: at === -1 ? code : code.slice(0, at),
+    code: mapAt === -1 ? code : code.slice(0, mapAt),
     sourceMap: JSON.stringify(sourceMap),
     compatibilityDate: config.compatibility_date,
     compatibilityFlags: config.compatibility_flags ?? [],
@@ -85,9 +85,9 @@ export async function bundleTests(snapshot: Snapshot, testFiles: string[], virtu
 
 /** Which Workspace file, and where in it, the bundle's text at `offset` came from, by its source map. */
 function placeInBundle(code: string, offset: number, map: DecodedMap): Pick<BuildProblem, "file" | "line" | "column"> {
-  const before = code.slice(0, Math.max(offset, 0));
+  const before = code.slice(0, offset);
   const lineStart = before.lastIndexOf("\n") + 1;
-  const original = offset < 0 ? null : getOriginalPosition(map, { line: before.split("\n").length, column: offset - lineStart });
+  const original = getOriginalPosition(map, { line: before.split("\n").length, column: offset - lineStart });
   const file = original?.source?.replace(/^.*virtual:\/?/, "");
   return original && file && original.line !== null
     ? { file, line: original.line, column: original.column + 1 }

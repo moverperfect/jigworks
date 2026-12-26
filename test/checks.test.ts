@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkInDynamicWorker } from "../src/checker/isolated";
 import { Packages } from "../src/packages";
 import type { Registry } from "../src/packages/registry";
 import type { CheckReport } from "../src/workspace";
@@ -105,6 +106,15 @@ describe("Checks", () => {
       expect.objectContaining({ file: "src/broken.ts", line: 1, column: 14, code: 2322, severity: "error" }),
     ]);
     expect(report.counts.error).toBe(1);
+  });
+
+  it("stops waiting for a checker that never answers, and says so for each project", async () => {
+    const silent = { get: () => ({ getEntrypoint: () => ({ check: () => new Promise(() => {}) }) }) } as unknown as WorkerLoader;
+    const { problems } = await checkInDynamicWorker(silent, {} as WebAssembly.Module, new Map(), ["a.json", "b.json"], 100);
+    expect(problems.map(({ message }) => message)).toEqual([
+      "The Check of a.json crashed: it took more than 0.1 seconds.",
+      "The Check of b.json crashed: it took more than 0.1 seconds.",
+    ]);
   });
 
   it("installs Packages first when package.json changed without a save, as Think's tools change it", async () => {
