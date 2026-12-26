@@ -11,9 +11,10 @@ const imports = /(?:from\s*|import\s*\(\s*|import\s+)["'](\.[^"']+)["']/g;
  * The installed Package `name`, as the fake registry publishes it: its
  * `exports` cut down to `entries` (such as `"."` and `"./cookie"`), with the
  * scripts and types those import, its README, and a package.json exporting
- * only those entries.
+ * only those entries. It's published as each of `versions`, whichever version
+ * the platform's copy is.
  */
-export function realPackage(name, entries) {
+export function realPackage(name, entries, versions) {
   // One of the platform's own dependencies, so pnpm links it at the top of node_modules.
   const root = fileURLToPath(new URL(`../../node_modules/${name}/`, import.meta.url));
   const read = (path) => readFileSync(join(root, path), "utf8");
@@ -41,7 +42,9 @@ export function realPackage(name, entries) {
     add(types.replace(/^\.\//, ""));
     add(script.replace(/^\.\//, ""));
   }
-  const { version, type } = manifest;
-  files["package.json"] = JSON.stringify({ name, version, type, exports });
-  return { name, versions: { [version]: { ageHours: 240, files } } };
+  const published = (version) => ({
+    ageHours: 240,
+    files: { ...files, "package.json": JSON.stringify({ name, version, type: manifest.type, exports }) },
+  });
+  return { name, versions: Object.fromEntries(versions.map((version) => [version, published(version)])) };
 }

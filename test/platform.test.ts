@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceRecord } from "../src/developer";
+import { templateHono } from "./fixtures/template-packages";
 import { accessToken, testAccess } from "./helpers/access";
 import { call, create } from "./helpers/api";
 
@@ -189,7 +190,7 @@ describe("Exporting a Workspace", () => {
     expect(Object.keys(files).sort()).toEqual(
       ["AGENTS.md", "package.json", "src/index.test.ts", "src/index.ts", "tsconfig.json", "worker-configuration.d.ts", "wrangler.jsonc"].sort(),
     );
-    expect(JSON.parse(strFromU8(files["package.json"]!))).toMatchObject({ dependencies: { hono: "4.13.19" } });
+    expect(JSON.parse(strFromU8(files["package.json"]!))).toMatchObject({ dependencies: { hono: templateHono } });
   });
 
 });

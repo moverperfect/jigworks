@@ -5,6 +5,7 @@ import { checkInDynamicWorker } from "../src/checker/isolated";
 import { Packages } from "../src/packages";
 import type { Registry } from "../src/packages/registry";
 import type { CheckReport } from "../src/workspace";
+import { templateHono } from "./fixtures/template-packages";
 import { call, create } from "./helpers/api";
 
 // The Workspace page's files and Checks, through the platform's API. Checks
@@ -80,7 +81,7 @@ describe("Checks", () => {
       projects: ["tsconfig.json"],
       problems: [],
       counts: { error: 0, warning: 0, suggestion: 0, message: 0 },
-      packages: { state: "installed", packages: [{ name: "hono", version: "4.13.19" }] },
+      packages: { state: "installed", packages: [{ name: "hono", version: templateHono }] },
     });
     expect(await (await call(`/api/workspaces/${workspace.id}/check`)).json()).toEqual(report);
   });
@@ -120,7 +121,7 @@ describe("Checks", () => {
   it("installs Packages first when package.json changed without a save, as Think's tools change it", async () => {
     const workspace = await create("Tools");
     await runInDurableObject(env.WORKSPACES.getByName(workspace.id), async (instance) => {
-      const manifest = { name: "app", private: true, type: "module", dependencies: { "@fake/a": "1.0.0", hono: "4.13.19" } };
+      const manifest = { name: "app", private: true, type: "module", dependencies: { "@fake/a": "1.0.0", hono: templateHono } };
       await instance.workspace.writeFile("/package.json", JSON.stringify(manifest));
     });
     const report = await check(workspace.id);
@@ -205,7 +206,7 @@ describe("a Check of the same files as the last", () => {
     // As an install does, replacing the Package's row along with its files.
     await runInDurableObject(env.WORKSPACES.getByName(workspace.id), (_, state) => {
       state.storage.sql.exec("DELETE FROM workspace_package_files WHERE name = 'hono' AND path LIKE '%.d.ts'");
-      state.storage.sql.exec("INSERT OR REPLACE INTO workspace_packages (name, version) VALUES ('hono', '4.13.19')");
+      state.storage.sql.exec("INSERT OR REPLACE INTO workspace_packages (name, version) VALUES ('hono', ?)", templateHono);
     });
     expect((await check(workspace.id)).counts.error).toBeGreaterThan(0);
     expect(reused()).toEqual([false, false]);
@@ -219,7 +220,7 @@ describe("the Packages' digest", () => {
       const packages = new Packages(state.storage, env.PACKAGE_CACHE);
       const hono = await packages.digest();
       expect(await packages.digest()).toBe(hono);
-      await packages.install(JSON.stringify({ dependencies: { "@fake/a": "1.0.0", hono: "4.13.19" } }));
+      await packages.install(JSON.stringify({ dependencies: { "@fake/a": "1.0.0", hono: templateHono } }));
       const both = await packages.digest();
       expect(both).not.toBe(hono);
       // Its files aren't read again, so a change behind the install's back isn't seen.

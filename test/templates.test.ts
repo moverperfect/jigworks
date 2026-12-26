@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import client from "../client/package.json" with { type: "json" };
 import { instructions } from "../src/agent";
 import { alarmRetries } from "../src/apphost/app-data";
 import { parseJsonc } from "../src/shared/jsonc";
 import { addonWithNeeds, getTemplate, listTemplates } from "../src/templates";
 import { hasAddon, pack, type AddonManifest, type AddonSource, type TemplateSource } from "../src/templates/pack";
+import workerReact from "../templates/worker-react/package.json" with { type: "json" };
 import wranglerConfig from "../wrangler.jsonc?raw";
 
 // Packing the Templates and add-ons, as `pnpm generate` does (templates/pack.mjs).
@@ -228,4 +230,13 @@ describe("what the Agent is told about reminders (#148)", () => {
     expect(notes).toContain("the next `add`, `remove` or `list` starts them again");
     expect(notes).toContain("90 days after they were sent");
   });
+});
+
+// React throws when its two versions differ, and nothing else in CI would show
+// it: the page is only bundled, and the tests' React is made up.
+it.each([
+  ["the page", client],
+  ["the Worker + React Template", workerReact],
+])("%s has react and react-dom at one version", (_, { dependencies }) => {
+  expect(dependencies["react-dom"]).toBe(dependencies.react);
 });
