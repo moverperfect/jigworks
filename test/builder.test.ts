@@ -254,6 +254,22 @@ describe("Builds in a Dynamic Worker (#87)", () => {
     for (const packed of [builderWorker, testBundler]) expect(packed.split('this.env={GOGC:"25"}')).toHaveLength(2);
   });
 
+  it("hands esbuild's Go program its messages without a timer for each, in the Builder and the Test bundler", () => {
+    for (const packed of [builderWorker, testBundler]) {
+      expect(packed.match(/postMessage:[\w$]+=>setTimeout\(/g)).toBeNull();
+      expect(packed.match(/postMessage:[\w$]+=>deliverSoon\(/g)).toHaveLength(1);
+    }
+  });
+
+  it("makes Builds asked for at once in the one Builder, a failing one among them", async () => {
+    const source = (n: number) => project(`export default { fetch: () => new Response("app ${n}") };`);
+    const broken = project("export default { fetch: () => new Response( };");
+    const builds = [source(1), broken, source(2), source(3)].map((files) => isolatedBuilder(env.LOADER).build(filesOf(files)));
+    const results = (await Promise.all(builds)).map(({ result }) => result);
+    expect(results.map(({ ok }) => ok)).toEqual([true, false, true, true]);
+    expect([results[0], results[2], results[3]]).toEqual([await build(source(1)), await build(source(2)), await build(source(3))]);
+  });
+
   it("makes the same Build as one made in this isolate", async () => {
     const files = project('import { where } from "split";\nexport default { fetch: () => new Response(where) };');
     files.set("node_modules/split/package.json", JSON.stringify({ name: "split", exports: { ".": "./index.js" } }));

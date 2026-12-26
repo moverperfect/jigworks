@@ -935,6 +935,22 @@ On 2026-11-09 after #119's deploy (`73941cc`, and docs since, at `c618c87`), fro
 - **Before,** an app with the UI kit very likely didn't build: `small`'s esbuild alone reached 99–121 MB in a reused Builder locally. The deployed before couldn't be measured: Access asked for a sign-in before #119's deploy, and the platform has had `GOGC=25` since.
 - **After,** the limit sits between `ui`, the moderate app with the UI kit, and `large`, which adds the charting library and half as many Package files again. `half` wasn't run deployed.
 
+## esbuild's messages without a timer each
+
+**Verdict: yes, locally: a Build after an edit takes about 40% of the time or less, with the same output.** esbuild runs as a Go program inside the Builder, and its browser build hands that program every message from a `setTimeout` of its own. The large app's Build sends about 10,000 of them and the moderate one's about 1,700, and under workerd each timer cost 1.5–1.9 ms. Now they're delivered in microtasks, but for every 16th (`scripts/deliver-soon.mjs`). Not measured deployed yet.
+
+- **Platform:** `wrangler dev` on a shared development machine on 2026-12-25, with the apps `scripts/large-workspace.mjs` makes. Each time is the API caller's, for a new Build after a save. "Before" is `main` at `f6c1e7f`.
+
+| Shape | Before | After |
+| --- | ---: | ---: |
+| `moderate` | 4,611 and 4,696 ms | 1,856 and 1,805 ms |
+| `large` | 21,012 ms | 7,235 ms |
+
+- **The output is the same,** byte for byte, for the Template, `moderate` and `large`, in Node, and esbuild's peak memory was within a few MB either way.
+- **Why every 16th still takes a timer:** a Build that never lets go of its thread keeps whatever shares it waiting. In Node, the longest the thread was held in the large app's Build was 788 ms before, 672 ms with every 16th, and 1,833 ms with every 64th. Linking is most of what's left.
+- **Why there's no queue:** a queue drained from a timer would stall every later Build in the isolate once the request that set the timer was cancelled, since its timer then never fires.
+- **In the first version, which used no timers at all,** one request in the large app's rounds failed with "Network connection lost". The cause wasn't established. The final version had none.
+
 ## Add-ons (#88)
 
 ### Add-ons together, live (#94)
