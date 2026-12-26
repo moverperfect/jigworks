@@ -130,7 +130,7 @@ sha="$(sha256sum "$wasm" | cut -d ' ' -f 1)"
 cat >"$out/BUILD.md" <<EOF
 # ts-rust-wasm build
 
-Built by \`tools/ts-rust-wasm/build.sh\` on $(hostname), $(date -u +%Y-%m-%dT%H:%M:%SZ).
+Built by \`tools/ts-rust-wasm/build.sh\` on a $(uname -s) build machine, $(date -u +%Y-%m-%dT%H:%M:%SZ).
 
 | | |
 |---|---|
