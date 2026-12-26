@@ -76,6 +76,21 @@ export default defineConfig({
           name: "platform",
           include: ["test/**/*.test.ts"],
           testTimeout: 120_000,
+          // Each test file that loads the platform loads its dependencies afresh.
+          // Bundled once here, they're about 15 modules rather than 630, which
+          // saves seconds a file. List the packages src/ and the tests import at
+          // run time that have many modules, or that share code with one here:
+          // left out, those would load a second copy of what they share.
+          deps: {
+            optimizer: {
+              ssr: {
+                enabled: true,
+                include: ["@ai-sdk/anthropic", "@cloudflare/think", "ai", "hono", "jose", "semver", "zod"],
+                // What workerd provides, with the Node modules they import by bare name.
+                rolldownOptions: { external: [/^(cloudflare|node):/, "async_hooks", "crypto", "path"] },
+              },
+            },
+          },
           // Vitest empties CSS files, even read with `?raw`; test/colours.test.ts reads the page's colours.
           css: { include: [/client\/src\/styles\.css/] },
         },
