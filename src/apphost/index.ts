@@ -23,6 +23,7 @@ export interface PreviewRequest {
 /** What came back from a request the Agent sent the Preview. */
 export interface PreviewExchange {
   status: number;
+  /** By name. set-cookie has each cookie on a line of its own. */
   headers: Record<string, string>;
   body: string;
   /** Whether the body was cut short. */
@@ -82,6 +83,9 @@ export const appLimits = { cpuMs: 10_000, subRequests: 50 };
 // Used when an app's wrangler.jsonc has no compatibility date.
 export const fallbackCompatibilityDate = "2026-10-01";
 const logsKept = 500;
+// How many of the errors `serve` logged are remembered until the tail reports them, and for how long, as it never reports some.
+const errorsAwaitingTail = 50;
+const awaitingTailMs = 30_000;
 const logLineLength = 2_000;
 const previewBodyShown = 20_000;
 // SQLite's rows hold at most 2 MB; a UTF-8 character takes up to 3 bytes.
@@ -140,6 +144,8 @@ export class AppHost extends DurableObject<Env> {
   // The versions of the alarms rows being rung, and their instances' facets (ADR 0021).
   private ringing = new Map<number, string>();
   private tablesReady = false;
+  // The latest errors `serve` logged, which the tail then reports as well.
+  private thrown: { slot: Slot; message: string; at: number }[] = [];
 
   /** The Workspace this app belongs to, or null before it has one. */
   workspaceId(): string | null {
@@ -339,7 +345,12 @@ export class AppHost extends DurableObject<Env> {
     const body = withoutSecrets(read.body, secrets, previewBodyShown);
     return {
       status: response.status,
-      headers: Object.fromEntries([...response.headers].map(([name, value]) => [name, withoutSecrets(value, secrets)])),
+      headers: Object.fromEntries(
+        [...new Set(response.headers.keys())].map((name) => {
+          const values = name === "set-cookie" ? response.headers.getSetCookie() : [response.headers.get(name)!];
+          return [name, values.map((value) => withoutSecrets(value, secrets)).join("\n")];
+        }),
+      ),
       body,
       truncated: read.truncated || body.length < withoutSecrets(read.body, secrets).length,
     };
@@ -358,6 +369,17 @@ export class AppHost extends DurableObject<Env> {
       sql.exec("INSERT INTO logs (at, slot, source, level, message) VALUES (?, ?, ?, ?, ?)", at, slot, source, level, kept);
     }
     sql.exec("DELETE FROM logs WHERE slot = ? AND id NOT IN (SELECT id FROM logs WHERE slot = ? ORDER BY id DESC LIMIT ?)", slot, slot, logsKept);
+  }
+
+  /** Adds what an app's tail reports, but for the errors `serve` has logged, which it logs itself as the tail hears nothing from a Worker that can't start. */
+  logFromTail(slot: Slot, entries: { level: string; message: string }[]): void {
+    this.thrown = this.thrown.filter(({ at }) => at > Date.now() - awaitingTailMs);
+    const unlogged = entries.filter(({ level, message }) => {
+      const logged = level === "exception" ? this.thrown.findIndex((error) => error.slot === slot && error.message === message) : -1;
+      if (logged !== -1) this.thrown.splice(logged, 1);
+      return logged === -1;
+    });
+    if (unlogged.length > 0) this.log(slot, "server", unlogged);
   }
 
   /** A slot's newest log lines, oldest first. */
@@ -515,6 +537,7 @@ export class AppHost extends DurableObject<Env> {
     } catch (error) {
       const message = described(error);
       this.log(slot, "server", [{ level: "exception", message }]);
+      this.thrown = [...this.thrown, { slot, message, at: Date.now() }].slice(-errorsAwaitingTail);
       // The error is for the Preview's Developer and the Agent. A Deployment's visitors learn only that it failed.
       return new Response(slot === "preview" ? `The app threw an error: ${message}` : failed, { status: 500 });
     }
@@ -963,7 +986,7 @@ export class AppTail extends WorkerEntrypoint<Env, { label: string; slot: Slot }
     ]);
     if (entries.length === 0) return;
     const { label, slot } = this.ctx.props;
-    await this.env.APP_HOSTS.getByName(label).log(slot, "server", entries);
+    await this.env.APP_HOSTS.getByName(label).logFromTail(slot, entries);
   }
 }
 
