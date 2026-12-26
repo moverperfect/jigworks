@@ -324,14 +324,13 @@ describe("the Preview", () => {
     await build(workspace.id);
     const agent = env.WORKSPACES.getByName(workspace.id);
     const timers = vi.spyOn(globalThis, "setTimeout");
-    let longest = 0;
+    let delays: number[] = [];
     const long = await agent.requestPreview({ method: "GET", path: "/long" }).finally(() => {
-      longest = Math.max(...timers.mock.calls.map(([, ms]) => ms ?? 0));
+      delays = timers.mock.calls.map(([, ms]) => ms ?? 0);
       timers.mockRestore();
     });
-    // The Agent gives a response 10 seconds.
-    expect(longest).toBeGreaterThan(9_000);
-    expect(longest).toBeLessThanOrEqual(10_000);
+    // The Agent gives a response 10 seconds. Other code sets timers meanwhile, such as the Agents SDK's 30 seconds for the Build after a save.
+    expect(delays.filter((ms) => ms > 9_000 && ms <= 10_000)).not.toEqual([]);
     expect(long).toMatchObject({ status: 200, truncated: true });
     expect(long.body.length).toBe(20_000);
     const endless = await agent.requestPreview({ method: "GET", path: "/endless" });
