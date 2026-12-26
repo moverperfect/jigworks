@@ -113,6 +113,40 @@ describe("a Build with a front end", () => {
     }
   });
 
+  it("finds class names with quotes in their brackets, beside an image embedded as a long data: URL", async () => {
+    const result = await built({
+      "src/client/main.tsx": `export const App = () => <img className="bg-[url('/hero.svg')] before:content-['Hi']" src="data:image/png;base64,${"A".repeat(300_000)}" />;\n`,
+    });
+    for (const rule of ["url('/hero.svg')", "--tw-content: 'Hi'"]) expect(css(result)).toContain(rule);
+    // Seconds at most, whatever the machine.
+  }, 20_000);
+
+  it("reads long stylesheets and links in time, closed or not", async () => {
+    const long = 300_000;
+    const slow = await failed({
+      "index.html": page.replace("/src/client/main.tsx", `${"?".repeat(long)}\n`),
+      "src/styles.css": '@import "tailwindcss";\n',
+    });
+    expect(slow.errors).toHaveLength(1);
+    const plugins = await failed({ "src/styles.css": `@import "tailwindcss";\n${'@plugin "x";\n'.repeat(long / 12)}` });
+    expect(plugins.errors).toHaveLength(20);
+    expect(plugins.errors.at(-1)).toMatchObject({ file: "src/styles.css", line: 21 });
+    const unclosed = await failed({ "src/styles.css": `@import "tailwindcss";\n.a { content: "${'\\"'.repeat(long / 2)}` });
+    expect(unclosed.errors).toHaveLength(1);
+  }, 20_000);
+
+  it("takes a comment's start in a string for part of the string", async () => {
+    const result = await failed({ "src/styles.css": '.a { content: "/*"; }\n@import "tailwindcss";\n@source "./*.tsx";\n@plugin "x";\n' });
+    expect(result.errors).toEqual([expect.objectContaining({ file: "src/styles.css", line: 4, message: expect.stringContaining("@plugin") })]);
+  });
+
+  it("reads a string that goes on over a line's end to its closing quote", async () => {
+    const result = await built({
+      "src/styles.css": '@import "tailwindcss";\n.a::before { content: "one\\\ntwo"; }\n/* No "@plugin" here:\n@plugin "x"; */\n',
+    });
+    expect(css(result)).toContain(".a");
+  });
+
   it("finds Tailwind through a stylesheet it imports, however the import names it", async () => {
     for (const id of ["/src/base.css", "./base.css", "base.css"]) {
       const result = await built({

@@ -16,13 +16,17 @@ const workerId = `builder-${fnv1a(builderWorker + compatibilityDate)}`;
 // The caller holds the Workspace's lock while it builds, so a Builder that
 // never answers mustn't hold it for good.
 const buildTimeoutMs = 60_000;
+// Every Workspace's Builds share the Builder, so one that runs on is stopped,
+// even after its caller has given up. The largest app measured took under 25 s
+// in all, on a development machine.
+const buildCpuMs = 30_000;
 
 /**
  * Builds in a Dynamic Worker, so esbuild's memory, which it never gives back,
  * stays out of the caller's isolate (ADR 0010). Only the files a bundle takes
  * in are sent, as a stream, read as it goes. A Builder that fails, as one
  * that goes over its memory limit does, gives a failed Build, and Cloudflare
- * starts a new isolate for the next.
+ * starts a new isolate for the next. After `timeoutMs` only the wait ends.
  */
 export function isolatedBuilder(loader: WorkerLoader, timeoutMs = buildTimeoutMs): Builder {
   return cachingBuilder(async (files, hash) => {
@@ -35,6 +39,7 @@ export function isolatedBuilder(loader: WorkerLoader, timeoutMs = buildTimeoutMs
         "esbuild.wasm": { wasm: (await import("../../node_modules/@cloudflare/worker-bundler/dist/esbuild.wasm")).default },
       },
       globalOutbound: null,
+      limits: { cpuMs: buildCpuMs },
     }));
     // deferred: the Build comes back as one RPC result, held to 32 MiB, so images and fonts in public/ past about 30 MB fail the Build; send assets back as a stream if apps need more.
     const made = await beforeDeadline(worker.getEntrypoint<BuilderEntrypoint>("Builder").build(bundledStream(files), hash), Date.now() + timeoutMs);
