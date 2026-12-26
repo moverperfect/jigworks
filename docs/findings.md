@@ -617,6 +617,19 @@ The first live check, the same day after #51's deploy, ran each Template's tests
   - Nothing called `alert`, the page had no `<img>`, and no request went to `example.com`.
 - **Unchanged:** the Developer's messages stayed plain text, as typed.
 
+## The code editor loads after the page
+
+**On a slow connection, the Workspace page is ready about a second sooner on a first visit.** The code editor was over half the page's script and shows only under "See the code", so it now loads once the page is up. The page's script went from 316 KB to 126 KB compressed, with the editor in a 190 KB file of its own.
+
+- **Measured** on 2026-12-25 in headless Chromium with an empty cache, the built page served locally with the API from `wrangler dev`, four visits each, from opening the address to the message box showing:
+
+| Connection and processor | Before | After | The editor there, before / after |
+| --- | ---: | ---: | --- |
+| 1.6 Mbit/s, 150 ms, processor slowed 4 times | 3,579–3,716 ms | 2,542–2,663 ms | 3,616–3,752 / 3,871–4,006 ms |
+| 50 Mbit/s, 20 ms | 837–851 ms | 384–872 ms | 853–867 / 437–888 ms |
+
+- **The cost:** on the slow connection the editor itself is ready about a quarter of a second later. A file chosen before then shows as opening.
+
 ## For people who don't write code (#56)
 
 ### The whole journey, live (#67)
