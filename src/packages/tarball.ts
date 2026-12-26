@@ -1,52 +1,70 @@
-import { maxFileBytes as defaultMaxFileBytes } from "../files";
+import { Gunzip } from "fflate";
+import { maxFileBytes } from "../files";
 import { toBase64 } from "../shared/base64";
 
-/** A Package's files, as its tarball holds them. */
-export interface DownloadedPackage {
-  /** Path relative to the Package root (the tarball's first folder stripped), to UTF-8 text. */
-  files: Map<string, string>;
-  /** Files of a kept type that were left out anyway, and why. Dropped file types aren't listed. */
-  skipped: { path: string; reason: "too-large" | "not-text" }[];
-  /** Where the tarball came from: the shared Package cache, or npm. */
+/** How many more bytes of tarballs an install may hold. Its downloads share one. */
+export class TarballBudget {
+  left = maxTarballBytes;
+  private stopped = false;
+
+  /** Counts bytes that arrived. Returns whether the download may go on. */
+  take(bytes: number): boolean {
+    this.left -= bytes;
+    return !this.stopped && this.left >= 0;
+  }
+
+  /** Makes every download that's still running give up as its next bytes arrive. */
+  stop(): void {
+    this.stopped = true;
+  }
+}
+
+/** A Package's tarball, compressed, once it has matched the registry's integrity value. */
+export interface Tarball {
+  bytes: Uint8Array<ArrayBuffer>;
+  /** Where it came from: the shared Package cache, or npm. */
   source: "cache" | "npm";
-  /** The tarball's size, compressed. */
-  tarballBytes: number;
+}
+
+/** A file of a kept type, by its path from the Package's root (the tarball's first folder stripped). */
+export interface PackageFile {
+  path: string;
+  /** Its text, or null when it's too large to keep. */
+  text: string | null;
 }
 
 // The file types the Checker and the Builder read. Everything else in a
 // tarball, including `.ts` sources that aren't declarations, is dropped.
 const keptSuffixes = [".js", ".mjs", ".cjs", ".json", ".d.ts", ".d.mts", ".d.cts", ".css"];
 
-// Limits that keep one tarball from exhausting the isolate's 128 MB, whether
-// it's simply huge or a compression bomb.
+// Limits that keep an install from exhausting the isolate's 128 MB, whether a
+// tarball is simply huge or a compression bomb. An install holds all its
+// tarballs compressed, and unpacks them a slice at a time.
 const maxTarballBytes = 32 * 1024 * 1024;
 const maxUnpackedBytes = 64 * 1024 * 1024;
 const downloadTimeoutMs = 60_000;
 
 /**
  * Gets a Package's tarball, from the shared Package cache when it holds a
- * copy and from npm otherwise, checks it against the registry's integrity
- * value either way, and returns the files of the kept types. A tarball from
- * npm is copied into the cache. The cache only saves a download: the version
- * was already chosen, by `resolve`, so the minimum age is never its to decide.
+ * copy and from npm otherwise, and checks it against the registry's integrity
+ * value either way. A tarball from npm is copied into the cache. The cache
+ * only saves a download: the version was already chosen, by `resolve`, so the
+ * minimum age is never its to decide.
  */
-export async function downloadPackage(
+export async function downloadTarball(
   tarballUrl: string,
   integrity: { integrity?: string; shasum?: string },
-  options: { fetch?: typeof fetch; maxFileBytes?: number; cache?: R2Bucket } = {},
-): Promise<DownloadedPackage> {
-  const { cache } = options;
+  options: { fetch?: typeof fetch; cache?: R2Bucket; budget?: TarballBudget } = {},
+): Promise<Tarball> {
+  const { cache, budget = new TarballBudget() } = options;
   const key = cacheKey(tarballUrl);
-  let tarball = cache && (await fromCache(cache, key, tarballUrl, integrity));
-  const source = tarball ? "cache" : "npm";
-  if (!tarball) {
-    tarball = await fromNpm(tarballUrl, options.fetch ?? fetch);
-    await checkIntegrity(tarballUrl, tarball, integrity);
-    // A copy that can't be kept costs the next install a download, nothing more.
-    await cache?.put(key, tarball).catch((error) => logCacheError("put", key, error));
-  }
-  const tar = await readAll(new Blob([tarball]).stream().pipeThrough(new DecompressionStream("gzip")), maxUnpackedBytes, tarballUrl);
-  return { ...keptFiles(tar, options.maxFileBytes ?? defaultMaxFileBytes, tarballUrl), source, tarballBytes: tarball.length };
+  const cached = cache && (await fromCache(cache, key, tarballUrl, integrity, budget));
+  if (cached) return { bytes: cached, source: "cache" };
+  const bytes = await fromNpm(tarballUrl, options.fetch ?? fetch, budget);
+  await checkIntegrity(tarballUrl, bytes, integrity);
+  // A copy that can't be kept costs the next install a download, nothing more.
+  await cache?.put(key, bytes).catch((error) => logCacheError("put", key, error));
+  return { bytes, source: "npm" };
 }
 
 /** The cache's key for a tarball: its URL's host and path, as `registry.npmjs.org/hono/-/hono-4.13.13.tgz`. */
@@ -65,35 +83,47 @@ async function fromCache(
   key: string,
   tarballUrl: string,
   integrity: { integrity?: string; shasum?: string },
+  budget: TarballBudget,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
+  let taken = 0;
+  const counted = {
+    take: (bytes: number) => {
+      taken += bytes;
+      return budget.take(bytes);
+    },
+  };
   try {
     const object = await cache.get(key);
     if (!object) return null;
-    const tarball = await readAll(object.body, maxTarballBytes, tarballUrl);
+    const tarball = await readAll(object.body, counted, tarballUrl);
     await checkIntegrity(tarballUrl, tarball, integrity);
     return tarball;
   } catch (error) {
+    // What was read is let go, and npm's copy takes its place.
+    budget.left += taken;
     logCacheError("get", key, error);
     return null;
   }
 }
 
-async function fromNpm(tarballUrl: string, fetcher: typeof fetch): Promise<Uint8Array<ArrayBuffer>> {
+async function fromNpm(tarballUrl: string, fetcher: typeof fetch, budget: TarballBudget): Promise<Uint8Array<ArrayBuffer>> {
   const response = await fetcher(tarballUrl, { signal: AbortSignal.timeout(downloadTimeoutMs) });
   if (!response.ok || !response.body) {
     // An unread body holds its connection open.
     await response.body?.cancel();
     throw new Error(`Couldn't download ${tarballUrl}: HTTP ${response.status}`);
   }
-  return readAll(response.body, maxTarballBytes, tarballUrl);
+  return readAll(response.body, budget, tarballUrl);
 }
 
 function logCacheError(action: "get" | "put", key: string, error: unknown): void {
   console.log(JSON.stringify({ event: "package-cache-failed", action, key, error: String(error) }));
 }
 
-/** Reads a stream into memory, giving up once it passes `limit` bytes. */
-async function readAll(stream: ReadableStream<Uint8Array>, limit: number, url: string): Promise<Uint8Array<ArrayBuffer>> {
+const inMb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
+
+/** Reads a stream into memory, giving up once the install's tarballs pass their limit together. */
+async function readAll(stream: ReadableStream<Uint8Array>, budget: Pick<TarballBudget, "take">, url: string): Promise<Uint8Array<ArrayBuffer>> {
   const chunks: Uint8Array[] = [];
   let total = 0;
   const reader = stream.getReader();
@@ -101,9 +131,9 @@ async function readAll(stream: ReadableStream<Uint8Array>, limit: number, url: s
     const { done, value } = await reader.read();
     if (done) break;
     total += value.length;
-    if (total > limit) {
+    if (!budget.take(value.length)) {
       await reader.cancel();
-      throw new Error(`${url} is larger than the platform installs (${Math.round(limit / 1024 / 1024)} MB)`);
+      throw new Error(`The Packages to download are larger than the platform installs at once (${inMb(maxTarballBytes)}). It stopped at ${url}`);
     }
     chunks.push(value);
   }
@@ -157,24 +187,32 @@ const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).pa
 
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
-/** The kept-type files in the tar archive from `url`, below the package root. */
-function keptFiles(tar: Uint8Array, maxFileBytes: number, url: string): Pick<DownloadedPackage, "files" | "skipped"> {
-  const files = new Map<string, string>();
-  const skipped: DownloadedPackage["skipped"] = [];
-  for (const entry of tarFiles(tar, url)) {
-    const path = packagePath(entry.path);
+/**
+ * The files of the kept types in the tarball from `url`, below the package
+ * root, one at a time. Leaves out files that aren't UTF-8. A path the tarball
+ * holds twice comes twice, and the last one counts.
+ */
+export function* unpack({ bytes }: Tarball, url: string): Generator<PackageFile> {
+  const tar = new TarReader(bytes, url);
+  for (const { path: entryPath, size, read } of tarFiles(tar)) {
+    const path = packagePath(entryPath);
     if (!path || !keptSuffixes.some((suffix) => path.endsWith(suffix))) continue;
-    if (entry.data.length > maxFileBytes) {
-      skipped.push({ path, reason: "too-large" });
+    if (size > maxFileBytes) {
+      yield { path, text: null };
       continue;
     }
+    const data = read();
+    if (!data) break;
+    let text: string;
     try {
-      files.set(path, strictUtf8.decode(entry.data));
+      text = strictUtf8.decode(data);
     } catch {
-      skipped.push({ path, reason: "not-text" });
+      continue;
     }
+    yield { path, text };
   }
-  return { files, skipped };
+  // To the end, so what follows the archive counts towards the limit too, and one cut short is refused.
+  tar.skip(Infinity);
 }
 
 /**
@@ -193,48 +231,122 @@ function packagePath(entryPath: string): string | null {
 const blockSize = 512;
 const headerText = new TextDecoder();
 
+// How much of a tarball is decompressed at a time, which can't come to more than about 17 MB.
+const sliceBytes = 16 * 1024;
+
 /**
- * The regular files in an uncompressed tar archive, with their full paths.
- * Reads ustar headers, GNU long names and PAX paths. Skips directories, links
- * and every other kind of entry, and stops at the end-of-archive blocks or at
- * an entry cut short. Throws on a size that isn't a whole number of 0 or
- * more, so each entry moves on to the next.
+ * Reads the tar archive in the tarball from `url` from start to end, a slice
+ * at a time as it's asked for. Workers' own DecompressionStream unpacks all
+ * it's given at once, whether or not anyone reads it, so it would hold the lot.
  */
-function* tarFiles(tar: Uint8Array, url: string): Generator<{ path: string; data: Uint8Array }> {
+class TarReader {
+  private fed = 0;
+  private total = 0;
+  private readonly unpacked: Uint8Array[] = [];
+  private chunk: Uint8Array = new Uint8Array();
+  private readonly gunzip = new Gunzip((data) => {
+    this.total += data.length;
+    if (this.total > maxUnpackedBytes) throw new Error(`${this.url} is larger than the platform installs (${inMb(maxUnpackedBytes)})`);
+    this.unpacked.push(data);
+  });
+
+  constructor(
+    private readonly tarball: Uint8Array,
+    readonly url: string,
+  ) {}
+
+  /** The next `length` bytes, or null when the archive ends before them. */
+  read(length: number): Uint8Array | null {
+    if (this.chunk.length >= length) return this.next(length);
+    const bytes = new Uint8Array(length);
+    for (let filled = 0; filled < length; ) {
+      if (this.chunk.length === 0 && !this.more()) return null;
+      const part = this.next(length - filled);
+      bytes.set(part, filled);
+      filled += part.length;
+    }
+    return bytes;
+  }
+
+  /** Passes over the next `length` bytes, or what's left of the archive. */
+  skip(length: number): void {
+    for (let left = length; left > 0; ) {
+      if (this.chunk.length === 0 && !this.more()) return;
+      left -= this.next(left).length;
+    }
+  }
+
+  private next(length: number): Uint8Array {
+    const part = this.chunk.subarray(0, length);
+    this.chunk = this.chunk.subarray(length);
+    return part;
+  }
+
+  private more(): boolean {
+    while (this.unpacked.length === 0) {
+      if (this.fed >= this.tarball.length) {
+        // A gzip ends with its unpacked size, which fflate doesn't check.
+        const { buffer, byteOffset, length } = this.tarball;
+        if (this.total === 0 || new DataView(buffer, byteOffset + length - 4).getUint32(0, true) !== this.total) throw new Error(`${this.url} isn't a whole gzip file`);
+        return false;
+      }
+      const slice = this.tarball.subarray(this.fed, (this.fed += sliceBytes));
+      this.gunzip.push(slice, this.fed >= this.tarball.length);
+    }
+    this.chunk = this.unpacked.shift()!;
+    return true;
+  }
+}
+
+/**
+ * The regular files in a tar archive, with their full paths. A file's data is
+ * read only if the caller asks for it, before the next file. Reads ustar
+ * headers, GNU long names and PAX paths. Skips directories, links and every
+ * other kind of entry, and stops at the end-of-archive blocks or at an entry
+ * cut short. Throws on a size that isn't a whole number of 0 or more.
+ */
+function* tarFiles(tar: TarReader): Generator<{ path: string; size: number; read: () => Uint8Array | null }> {
   // A path from a GNU `L` or PAX `x` header, and a size from a PAX one, for the entry that follows it.
   let longPath: string | undefined;
   let paxSize: string | undefined;
-  let offset = 0;
-  while (offset + blockSize <= tar.length) {
-    const header = tar.subarray(offset, offset + blockSize);
+  let zeroBlocks = 0;
+  for (;;) {
+    const header = tar.read(blockSize);
+    if (!header) return;
+    // Two zero blocks end the archive.
     if (isZero(header)) {
-      // Two zero blocks end the archive.
-      const next = tar.subarray(offset + blockSize, offset + 2 * blockSize);
-      if (next.length < blockSize || isZero(next)) return;
-      offset += blockSize;
+      if (++zeroBlocks === 2) return;
       continue;
     }
-    const start = offset + blockSize;
+    zeroBlocks = 0;
     const size = paxSize === undefined ? sizeOf(header.subarray(124, 136)) : wholeNumber(paxSize, 10);
     paxSize = undefined;
     // NaN too.
-    if (!(size >= 0)) throw new Error(`${url} holds a file whose size isn't a whole number of 0 or more`);
-    if (start + size > tar.length) return;
-    const data = tar.subarray(start, start + size);
-    offset = start + Math.ceil(size / blockSize) * blockSize;
+    if (!(size >= 0)) throw new Error(`${tar.url} holds a file whose size isn't a whole number of 0 or more`);
+    let left = Math.ceil(size / blockSize) * blockSize;
+    const read = () => {
+      left -= size;
+      return tar.read(size);
+    };
 
     const type = String.fromCharCode(header[156]!);
-    if (type === "L") longPath = cString(data);
-    else if (type === "x") {
-      const records = paxRecords(data);
-      longPath = records.get("path") ?? longPath;
-      paxSize = records.get("size");
+    if (type === "L" || type === "x") {
+      if (size > maxFileBytes) throw new Error(`${tar.url} holds a header too large to read`);
+      const data = read();
+      if (!data) return;
+      if (type === "L") longPath = cString(data);
+      else {
+        const records = paxRecords(data);
+        longPath = records.get("path") ?? longPath;
+        paxSize = records.get("size");
+      }
     } else {
       // Everything else, including PAX `g` global headers, uses up the long path.
       const path = longPath ?? ustarPath(header);
       longPath = undefined;
-      if (type === "0" || type === "\0") yield { path, data };
+      if (type === "0" || type === "\0") yield { path, size, read };
     }
+    tar.skip(left);
   }
 }
 

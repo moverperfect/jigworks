@@ -1,127 +1,37 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { cacheKey, downloadPackage } from "../src/packages/tarball";
+import { cacheKey, downloadTarball, TarballBudget, unpack } from "../src/packages/tarball";
+import { base64, gzip, hash, paxRecord, sha512, tgz, type Entry } from "./helpers/tgz";
 
 const url = "https://registry.npmjs.org/example/-/example-1.0.0.tgz";
-const encoder = new TextEncoder();
-
-const typeflags = {
-  file: "0",
-  "old-file": "\0",
-  "hard-link": "1",
-  symlink: "2",
-  directory: "5",
-  pax: "x",
-  "pax-global": "g",
-};
-
-/** One tar entry, as `npm pack` or another tool might write it. */
-interface Entry {
-  path: string;
-  type?: keyof typeof typeflags;
-  content?: string | Uint8Array;
-  /** Where a path too long for the name field goes: a PAX header, a GNU `L` header, or ustar's prefix field. */
-  long?: "pax" | "gnu" | "prefix";
-  /** Writes the size field in base-256, as tar does for files over 8 GB. */
-  base256Size?: boolean;
-  /** The size field, a character a byte, in place of the real size. */
-  sizeField?: string;
-}
-
-/** A gzipped tar archive of the entries. */
-async function tgz(entries: Entry[]): Promise<ArrayBuffer> {
-  const blocks: Uint8Array[] = [];
-  const add = (fields: HeaderFields, data: Uint8Array) =>
-    blocks.push(header({ ...fields, size: data.length }), data, new Uint8Array((512 - (data.length % 512)) % 512));
-
-  for (const { path, type = "file", content = "", long, base256Size, sizeField } of entries) {
-    let name = path;
-    let prefix = "";
-    if (long === "pax") {
-      add({ name: "PaxHeader", type: "x" }, encoder.encode(paxRecord("mtime", "1700000000.5") + paxRecord("path", path)));
-      name = path.slice(0, 100);
-    } else if (long === "gnu") {
-      add({ name: "././@LongLink", type: "L" }, encoder.encode(`${path}\0`));
-      name = path.slice(0, 100);
-    } else if (long === "prefix") {
-      const cut = path.indexOf("/", path.length - 101);
-      [prefix, name] = [path.slice(0, cut), path.slice(cut + 1)];
-    }
-    const data = typeof content === "string" ? encoder.encode(content) : content;
-    add({ name, prefix, type: typeflags[type], base256Size, sizeField }, data);
-  }
-  blocks.push(new Uint8Array(1024));
-  const stream = new Blob(blocks).stream().pipeThrough(new CompressionStream("gzip"));
-  return new Response(stream).arrayBuffer();
-}
-
-interface HeaderFields {
-  name: string;
-  type: string;
-  prefix?: string;
-  base256Size?: boolean;
-  sizeField?: string;
-}
-
-/** A ustar header block. */
-function header({ name, type, prefix = "", base256Size, sizeField, size }: HeaderFields & { size: number }): Uint8Array {
-  const block = new Uint8Array(512);
-  const put = (offset: number, length: number, value: string) =>
-    block.set(encoder.encode(value).subarray(0, length), offset);
-  put(0, 100, name);
-  put(100, 8, "0000644\0");
-  put(108, 8, "0000000\0");
-  put(116, 8, "0000000\0");
-  if (sizeField === undefined) put(124, 12, `${size.toString(8).padStart(11, "0")}\0`);
-  else block.set([...sizeField].map((char) => char.charCodeAt(0)), 124);
-  if (base256Size) {
-    block.fill(0, 124, 136);
-    block[124] = 0x80;
-    for (let i = 135, rest = size; rest > 0; i--, rest = Math.floor(rest / 256)) block[i] = rest % 256;
-  }
-  put(136, 12, "00000000000\0");
-  put(148, 8, "        ");
-  put(156, 1, type);
-  put(257, 8, "ustar\u000000");
-  put(345, 155, prefix);
-  const checksum = block.reduce((sum, byte) => sum + byte, 0);
-  put(148, 8, `${checksum.toString(8).padStart(6, "0")}\0 `);
-  return block;
-}
-
-/** A PAX record, whose length counts its own digits. */
-function paxRecord(key: string, value: string): string {
-  const body = ` ${key}=${value}\n`;
-  const bodyBytes = encoder.encode(body).length;
-  for (let digits = 1; ; digits++) {
-    if (String(bodyBytes + digits).length === digits) return `${bodyBytes + digits}${body}`;
-  }
-}
-
 /** A fetch that serves the tarball at `url` and 404s anything else. */
 function serving(tarball: ArrayBuffer): typeof fetch {
   return async (input) => (String(input) === url ? new Response(tarball) : new Response("Not found", { status: 404 }));
 }
 
-/** Downloads the entries as a tarball, with its real sha512 integrity value unless the test gives one. */
-async function download(
-  entries: Entry[],
-  { integrity, maxFileBytes }: { integrity?: { integrity?: string; shasum?: string }; maxFileBytes?: number } = {},
-) {
-  const tarball = await tgz(entries);
-  const sri = integrity ?? { integrity: `sha512-${base64(await hash("SHA-512", tarball))}` };
-  return downloadPackage(url, sri, { fetch: serving(tarball), maxFileBytes });
+/** Downloads a tarball and unpacks it all: the files kept, and the paths of those too large to keep. */
+async function downloadPackage(...[from, ...rest]: Parameters<typeof downloadTarball>) {
+  const tarball = await downloadTarball(from, ...rest);
+  const files = new Map<string, string>();
+  const tooLarge: string[] = [];
+  for (const { path, text } of unpack(tarball, from)) {
+    if (text === null) tooLarge.push(path);
+    else files.set(path, text);
+  }
+  return { files, tooLarge, source: tarball.source, tarballBytes: tarball.bytes.length };
 }
 
-async function hash(algorithm: string, data: ArrayBuffer): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest(algorithm, data));
+/** Downloads the entries as a tarball, with its real sha512 integrity value. */
+async function download(entries: Entry[]) {
+  const tarball = await tgz(entries);
+  return downloadPackage(url, { integrity: await sha512(tarball) }, { fetch: serving(tarball) });
 }
-const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+
 const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
 describe("downloadPackage", () => {
   it("keeps only the kept file types, below the package/ root", async () => {
-    const { files, skipped } = await download([
+    const { files, tooLarge } = await download([
       { path: "package/package.json", content: '{ "name": "example" }' },
       { path: "package/index.js", content: "export const café = 1;\n" },
       { path: "package/index.mjs" },
@@ -147,7 +57,7 @@ describe("downloadPackage", () => {
     ]);
     expect(files.get("index.js")).toBe("export const café = 1;\n");
     expect(files.get("package.json")).toBe('{ "name": "example" }');
-    expect(skipped).toEqual([]);
+    expect(tooLarge).toEqual([]);
   });
 
   it("strips a root folder with another name, and normalises paths", async () => {
@@ -191,7 +101,7 @@ describe("downloadPackage", () => {
   });
 
   it("keeps regular files of either typeflag, and skips directories and links", async () => {
-    const { files, skipped } = await download([
+    const { files, tooLarge } = await download([
       { path: "package/lib.js/", type: "directory" },
       { path: "package/linked.js", type: "symlink" },
       { path: "package/hard.js", type: "hard-link" },
@@ -199,7 +109,7 @@ describe("downloadPackage", () => {
       { path: "package/old.js", type: "old-file" },
     ]);
     expect([...files.keys()].sort()).toEqual(["index.js", "old.js"]);
-    expect(skipped).toEqual([]);
+    expect(tooLarge).toEqual([]);
   });
 
   it("skips paths that climb out of the package or are absolute", async () => {
@@ -220,13 +130,9 @@ describe("downloadPackage", () => {
       { path: "package/limit.js", content: "x".repeat(1_900_000) },
       { path: "package/HUGE.md", content: "x".repeat(1_900_001) },
     ];
-    const byDefault = await download(entries);
-    expect([...byDefault.files.keys()]).toEqual(["limit.js"]);
-    expect(byDefault.skipped).toEqual([{ path: "huge.js", reason: "too-large" }]);
-
-    const smaller = await download(entries, { maxFileBytes: 10 });
-    expect(smaller.files.size).toBe(0);
-    expect(smaller.skipped.map(({ path }) => path)).toEqual(["huge.js", "limit.js"]);
+    const { files, tooLarge } = await download(entries);
+    expect([...files.keys()]).toEqual(["limit.js"]);
+    expect(tooLarge).toEqual(["huge.js"]);
   });
 
   it.each(["-1000", "-0000001000", "-1", "abc", "9", "1.5", "\xff".repeat(12)])("throws, naming the tarball, when a file's size field reads %j", async (sizeField) => {
@@ -252,12 +158,12 @@ describe("downloadPackage", () => {
   });
 
   it("skips kept-type files that aren't valid UTF-8", async () => {
-    const { files, skipped } = await download([
+    const { files, tooLarge } = await download([
       { path: "package/binary.js", content: new Uint8Array([0x63, 0xc3, 0x28]) },
       { path: "package/index.js", content: "ok" },
     ]);
     expect(Object.fromEntries(files)).toEqual({ "index.js": "ok" });
-    expect(skipped).toEqual([{ path: "binary.js", reason: "not-text" }]);
+    expect(tooLarge).toEqual([]);
   });
 
   describe("integrity", () => {
@@ -304,7 +210,7 @@ describe("downloadPackage", () => {
     const offline: typeof fetch = async () => {
       throw new Error("npm was asked");
     };
-    const sriOf = async (tarball: ArrayBuffer) => ({ integrity: `sha512-${base64(await hash("SHA-512", tarball))}` });
+    const sriOf = async (tarball: ArrayBuffer) => ({ integrity: await sha512(tarball) });
 
     it("keeps a tarball from npm, and serves the next download without asking npm", async () => {
       const tarball = await tgz([{ path: "package/index.js", content: "cached" }]);
@@ -352,6 +258,42 @@ describe("downloadPackage", () => {
     // 65 MB of zeros compresses to a few kilobytes: a compression bomb.
     const entries = [{ path: "package/huge.js", content: new Uint8Array(65 * 1024 * 1024) }];
     await expect(download(entries)).rejects.toThrow(`${url} is larger than the platform installs (64 MB)`);
+  });
+
+  it("counts what follows the archive towards that, and refuses a tarball cut short or empty", async () => {
+    const unpacked = new Uint8Array(await new Response(new Blob([await tgz([{ path: "package/index.js", content: "ok" }])]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+    const padded = await gzip([unpacked, new Uint8Array(65 * 1024 * 1024)]);
+    const fetched = async (tarball: ArrayBuffer) => downloadPackage(url, { integrity: await sha512(tarball) }, { fetch: serving(tarball) });
+    await expect(fetched(padded)).rejects.toThrow(`${url} is larger than the platform installs (64 MB)`);
+    const whole = await gzip([unpacked]);
+    expect((await fetched(whole)).files.get("index.js")).toBe("ok");
+    for (let length = 0; length < whole.byteLength; length++) await expect(fetched(whole.slice(0, length)), `${length} bytes`).rejects.toThrow();
+  });
+
+  it("gives up once an install's tarballs pass the limit together, and doesn't count a cached copy it can't use", async () => {
+    const tarball = await tgz([{ path: "package/index.js", content: "ok" }]);
+    const budget = new TarballBudget();
+    budget.left = tarball.byteLength * 2 - 1;
+    const other = "https://registry.npmjs.org/budget/-/budget-1.0.0.tgz";
+    await env.PACKAGE_CACHE.put(cacheKey(other), new Uint8Array(tarball.byteLength));
+    const options = { fetch: async () => new Response(tarball), cache: env.PACKAGE_CACHE, budget };
+    expect(await downloadTarball(other, { integrity: await sha512(tarball) }, options)).toMatchObject({ source: "npm" });
+    await expect(downloadTarball(other, { integrity: await sha512(tarball) }, { ...options, cache: undefined })).rejects.toThrow(
+      `The Packages to download are larger than the platform installs at once (32 MB). It stopped at ${other}`,
+    );
+  });
+
+  it("doesn't count a cached copy whose read breaks off partway", async () => {
+    const tarball = await tgz([{ path: "package/index.js", content: "ok" }]);
+    const budget = new TarballBudget();
+    budget.left = tarball.byteLength;
+    const body = new ReadableStream({
+      start: (controller) => controller.enqueue(new Uint8Array(tarball.byteLength - 1)),
+      pull: (controller) => controller.error(new Error("R2 is down")),
+    });
+    const broken = { get: async () => ({ body }), put: async () => null } as unknown as R2Bucket;
+    expect(await downloadTarball(url, { integrity: await sha512(tarball) }, { fetch: serving(tarball), cache: broken, budget })).toMatchObject({ source: "npm" });
+    expect(budget.left).toBe(0);
   });
 
   it("throws, naming the tarball, when the download fails", async () => {

@@ -1,9 +1,12 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import type { PackageStatus } from "../src/packages";
+import { Packages, type PackageStatus } from "../src/packages";
+import { registryClient, type Registry } from "../src/packages/registry";
 import { cacheKey } from "../src/packages/tarball";
 import { call, create } from "./helpers/api";
+import { sha512, tgz, type Entry } from "./helpers/tgz";
 
 // Installing Packages, through the platform's API. The npm registry is the
 // fake one in test/fixtures/registry-data.ts.
@@ -110,6 +113,112 @@ describe("the Package cache", () => {
     const workspace = await create("Too new, but cached");
     expect((await add(workspace.id, { name: "@fake/a" })).package.version).toBe("1.0.0");
   });
+});
+
+describe("an install that doesn't finish", () => {
+  const listing = (dependencies: Record<string, string>) => JSON.stringify({ name: "app", dependencies });
+
+  /** Runs `test` with a Workspace's Packages, whose install the test drives itself. */
+  const withPackages = async (name: string, test: (packages: Packages) => Promise<void>, cache = env.PACKAGE_CACHE) => {
+    const workspace = await create(name);
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), (_instance, { storage }) => test(new Packages(storage, cache)));
+  };
+  const owners = (packages: Packages) => [...new Set(packages.files().paths().map((path) => /^node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(path)![1]!))].sort();
+
+  /** The registry, but with `integrity` for `name`'s tarballs, which by default none matches. */
+  const without = (name: string, integrity = `sha512-${btoa("wrong")}`): Registry => {
+    const registry = registryClient();
+    return {
+      ...registry,
+      document: async (wanted) => {
+        const document = await registry.document(wanted);
+        if (wanted !== name || !document) return document;
+        return { ...document, versions: new Map([...document.versions].map(([v, entry]) => [v, { ...entry, dist: { ...entry.dist, integrity } }])) };
+      },
+    };
+  };
+
+  it("changes none of the Packages when one can't be downloaded", async () => {
+    await withPackages("All or none", async (packages) => {
+      const before = await packages.install(listing({ "@fake/shared": "1.0.0" }));
+      const files = packages.files().paths();
+      const both = listing({ "@fake/b": "2.0.0", "@fake/host": "2.0.0" });
+      const failed = await packages.install(both, { registry: without("@fake/shared") });
+      expect(failed).toMatchObject({ state: "failed", error: expect.stringContaining("sha512"), packages: before.packages });
+      expect(packages.files().paths()).toEqual(files);
+
+      expect(installed(await packages.install(both))).toEqual({ "@fake/b": "2.0.0", "@fake/host": "2.0.0", "@fake/shared": "2.0.0" });
+      expect(owners(packages)).toEqual(["@fake/b", "@fake/host", "@fake/shared"]);
+    });
+  });
+
+  /** The registry, but with `entries` as the tarball of `name` at `version`, which the Package cache holds. */
+  const withTarball = async (name: string, version: string, entries: Entry[]): Promise<Registry> => {
+    const tarball = await tgz(entries);
+    await env.PACKAGE_CACHE.put(cacheKey(`https://registry.npmjs.org/${name}/-/${name.split("/")[1]}-${version}.tgz`), tarball);
+    return without(name, await sha512(tarball));
+  };
+
+  it("changes none of them when one stops unpacking partway", async () => {
+    await withPackages("Half unpacked", async (packages) => {
+      await packages.install(listing({ "@fake/shared": "1.0.0" }));
+      const before = packages.declarations();
+      const registry = await withTarball("@fake/shared", "2.0.0", [
+        { path: "package/index.js", content: "export const name = 'new';\n" },
+        { path: "package/broken.js", sizeField: "-1000" },
+      ]);
+      const failed = await packages.install(listing({ "@fake/shared": "2.0.0" }), { registry });
+      expect(failed).toMatchObject({ state: "failed", error: expect.stringContaining("isn't a whole number") });
+      expect(installed(failed)).toEqual({ "@fake/shared": "1.0.0" });
+      expect(packages.declarations()).toEqual(before);
+      expect(owners(packages)).toEqual(["@fake/shared"]);
+    });
+  });
+
+  it("ends only once no download is still running", async () => {
+    const gate = Promise.withResolvers<null>();
+    const kept: string[] = [];
+    // The cache answers for @fake/host only when told, long after @fake/shared has failed.
+    const cache = {
+      get: async (key: string) => (key.includes("host") ? gate.promise : null),
+      put: async (key: string) => void kept.push(key),
+    } as unknown as R2Bucket;
+    await withPackages("Ends together", async (packages) => {
+      let ended = false;
+      const install = packages.install(listing({ "@fake/host": "2.0.0", "@fake/shared": "2.0.0" }), { registry: without("@fake/shared") });
+      void install.then(() => (ended = true));
+      await scheduler.wait(500);
+      expect(ended).toBe(false);
+      gate.resolve(null);
+      expect(await install).toMatchObject({ state: "failed", error: expect.stringContaining("sha512") });
+      // The one still to come stopped, rather than finish for nothing.
+      expect(kept).toEqual([]);
+    }, cache);
+  });
+
+  it("is tried once more by itself after being cut off, then only when asked", async () => {
+    await withPackages("Cut off", async (packages) => {
+      const wanted = listing({ "@fake/host": "2.0.0" });
+      /** Starts an install that never gets past the registry, as one the isolate's end cuts off. */
+      const cutOff = (options: { retryFailed?: boolean } = {}) => {
+        let asked = false;
+        const stuck: Registry = { ...registryClient(), document: () => ((asked = true), new Promise(() => {})) };
+        void packages.install(wanted, { registry: stuck, ...options });
+        return asked;
+      };
+      // Even one that had failed before, and was asked for again.
+      expect(await packages.install(wanted, { registry: without("@fake/host") })).toMatchObject({ state: "failed" });
+      expect(cutOff({ retryFailed: false })).toBe(false);
+      expect(cutOff()).toBe(true);
+      expect(cutOff({ retryFailed: false })).toBe(true);
+      expect(cutOff({ retryFailed: false })).toBe(false);
+      expect(packages.status()).toMatchObject({ state: "failed", error: expect.stringContaining("cut off before it finished") });
+      expect(cutOff({ retryFailed: false })).toBe(false);
+
+      expect(installed(await packages.install(wanted))).toEqual({ "@fake/host": "2.0.0" });
+    });
+  });
+
 });
 
 describe("one version of each Package", () => {
