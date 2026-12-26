@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { BuildReport } from "../src/shared/build-report";
 import type { CheckReport } from "../src/workspace";
+import { templateHono } from "./fixtures/template-packages";
 import { call, create, waitFor } from "./helpers/api";
 
 // Builds, through the platform's API. The Builder runs in a Dynamic Worker
@@ -67,7 +68,7 @@ describe("Builds", () => {
   it("installs Packages first when package.json changed without a save, as Think's tools change it", async () => {
     const workspace = await create("Tools");
     await runInDurableObject(env.WORKSPACES.getByName(workspace.id), async (instance) => {
-      const manifest = { name: "app", private: true, type: "module", dependencies: { "@fake/a": "1.0.0", hono: "4.13.19" } };
+      const manifest = { name: "app", private: true, type: "module", dependencies: { "@fake/a": "1.0.0", hono: templateHono } };
       await instance.workspace.writeFile("/package.json", JSON.stringify(manifest));
       await instance.workspace.writeFile("/src/index.ts", worker('import { name } from "@fake/a";\nconsole.log(name);'));
     });
