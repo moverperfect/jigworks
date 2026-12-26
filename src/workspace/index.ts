@@ -101,8 +101,12 @@ const changedKey = "turn:developer-changes";
 const developerKey = "developer";
 // Whether the app has started from a Template, which happens once (ADR 0018).
 const appStartedKey = "app:started";
+// The name and Template the Agent started the app with, until the Developer's list has them.
+const appToListKey = "app:to-list";
 // Which Turn the files were last copied for, and whether the app had started then, so the Turn can be undone (ADR 0018).
 const copyKey = "turn:copy";
+// Set while the Preview runs the Build of an undone Turn, until a Build succeeds, since it's of files the Workspace no longer has.
+const undoneBuildKey = "build:undone";
 // The hash of the last Build whose Preview the platform tried for the Agent, so it's tried once.
 const previewTriedKey = "preview:tried";
 // How long trying a new Preview waits for its answer to GET /.
@@ -111,7 +115,7 @@ const previewTrySeconds = 5;
 const turnAddonsKey = "turn:addons";
 // What the Workspace keeps about its app, which undoing the Turn that started the app forgets.
 // A new key about the app belongs here too.
-const appKeys = [appStartedKey, appLabelKey, appSentKey, checkKey, checkInputsKey, buildKey, testKey, previewTriedKey];
+const appKeys = [appStartedKey, appToListKey, appLabelKey, appSentKey, checkKey, checkInputsKey, buildKey, undoneBuildKey, testKey, previewTriedKey];
 // A report is kept in one key-value row, which holds at most 2 MB, so its
 // problems are trimmed to a budget well inside that.
 const reportBudgetBytes = 1_000_000;
@@ -134,6 +138,7 @@ const siblingWaitMs = 60_000;
 const needAppTools = new Set([...changingTools, ...waitingTools]);
 const startAppFirst = "The app hasn't started yet, so this tool can't run. Start it first with start_app.";
 // For the Developer, in the page's words.
+const undoneBuild = { ok: false, error: "What your app shows now is from a change that was undone. Fix the problems in your app before you publish it." } as const;
 const notStartedYet = { ok: false, error: "Your app hasn't started yet. Wait for the Agent to start it." } as const;
 
 // Think's file tools that read or write, and the input that names the files each works on. `delete` isn't
@@ -208,6 +213,8 @@ export class Workspace extends Think<Env, ConversationState> {
   // a slow run can't replace the report of one that read the files after it.
   private testRunsStarted = 0;
   private testRunKept = 0;
+  // Set as the Workspace is deleted, app host first (see `appHost`).
+  private appRemoved = false;
   // The Agent's latest request_preview, until its logs have had time to arrive, which preview_logs waits for.
   private previewRequestLogged: Promise<unknown> = Promise.resolve();
   // The Agent's waits, which a preview_logs in the same step reads after.
@@ -427,8 +434,7 @@ export class Workspace extends Think<Env, ConversationState> {
   async startApp(template: string, name: string): Promise<DeveloperChange<{ agentsMd: string | null }>> {
     const started = await this.exclusive(() => this.fill(template, name));
     if (!started.ok) return started;
-    const developer = this.ctx.storage.kv.get<string>(developerKey);
-    if (developer) await this.env.DEVELOPERS.getByName(developer).appStarted(this.name, name.trim(), template);
+    await this.updateList();
     return { ok: true, agentsMd: this.files.read("AGENTS.md") };
   }
 
@@ -446,14 +452,20 @@ export class Workspace extends Think<Env, ConversationState> {
 
   /**
    * Tells the Developer's list that the app changed just now, or was
-   * published at `publishedAt`. The change itself has already happened, so
-   * a list that can't be told is only logged.
+   * published at `publishedAt`, and the app's name and Template if it doesn't
+   * have them yet, as when a restart cut `startApp` short. The change itself
+   * has already happened, so a list that can't be told is only logged.
    */
   private async updateList(publishedAt?: string): Promise<void> {
     const developer = this.ctx.storage.kv.get<string>(developerKey);
     if (!developer) return;
     const list = this.env.DEVELOPERS.getByName(developer);
     try {
+      const app = this.ctx.storage.kv.get<{ name: string; template: string }>(appToListKey);
+      if (app) {
+        await list.appStarted(this.name, app.name, app.template);
+        this.ctx.storage.kv.delete(appToListKey);
+      }
       await (publishedAt ? list.recordPublish(this.name, publishedAt) : list.recordChange(this.name));
     } catch (error) {
       console.log(JSON.stringify({ event: "list-update-failed", workspace: this.name, error: String(error) }));
@@ -484,6 +496,7 @@ export class Workspace extends Think<Env, ConversationState> {
     this.ctx.storage.kv.put(appLabelKey, newAppLabel(name.trim()));
     for (const [path, text] of Object.entries(template.files)) await this.files.write(path, text);
     this.ctx.storage.kv.put(appStartedKey, true);
+    this.ctx.storage.kv.put(appToListKey, { name: name.trim(), template: templateId });
     await this.install();
     return { ok: true };
   }
@@ -580,7 +593,10 @@ export class Workspace extends Think<Env, ConversationState> {
         warnings: result.warnings,
       };
       this.ctx.storage.kv.put(buildKey, report);
-      if (result.ok) await this.sendToAppHost(result);
+      if (result.ok) {
+        await this.sendToAppHost(result);
+        this.ctx.storage.kv.delete(undoneBuildKey);
+      }
       console.log(
         JSON.stringify({
           event: "build",
@@ -654,8 +670,10 @@ export class Workspace extends Think<Env, ConversationState> {
     return this.ctx.storage.kv.get<TestReport>(testKey) ?? null;
   }
 
-  private appHost() {
-    return this.env.APP_HOSTS.getByName(this.appLabel());
+  /** The app's app host. Refused once the app is deleted, as a Build still running then would claim the label again. */
+  private appHost(label = this.appLabel()) {
+    if (this.appRemoved) throw new Error("The app was deleted.");
+    return this.env.APP_HOSTS.getByName(label);
   }
 
   /** The app's label, which names its app host and hostnames. Workspaces made before ticket 08 get one now. */
@@ -686,7 +704,7 @@ export class Workspace extends Think<Env, ConversationState> {
   /** A single-use link that signs the Developer in to the Preview and shows `to` (ADR 0013). The caller checks ownership first. */
   async previewSignIn(destination: SignInDestination, to: string): Promise<string> {
     const label = this.appLabel();
-    const url = await this.env.APP_HOSTS.getByName(label).mintSignIn(this.name, label, destination, to);
+    const url = await this.appHost(label).mintSignIn(this.name, label, destination, to);
     if (url === null) throw new Error("The app's label belongs to another Workspace.");
     return url;
   }
@@ -702,14 +720,15 @@ export class Workspace extends Think<Env, ConversationState> {
   /** Where the Deployment answers, and what it runs. */
   async deployment(): Promise<Deployment> {
     const label = this.appLabel();
-    const published = await this.env.APP_HOSTS.getByName(label).published();
+    const published = await this.appHost(label).published();
     return { publishedAt: null, hash: null, ...published, ...this.deploymentAt(label) };
   }
 
   /**
    * Publishes the Build the Preview runs as the Deployment, in place of the
    * one whose Build is `replaces`, or none. Refused while a Turn runs, when the
-   * Agent may be changing the Preview.
+   * Agent may be changing the Preview, and while the Preview runs a Build from
+   * a Turn that was undone, since no files match it.
    */
   async publish(replaces: string | null): Promise<DeveloperChange<{ deployment: Deployment }>> {
     if (this.state.turn) return busy;
@@ -720,10 +739,11 @@ export class Workspace extends Think<Env, ConversationState> {
     // In line with Turns starting (see `startTurn`), so a Turn that started
     // meanwhile is seen.
     const result = await this.exclusive(async () => {
-      if (this.state.turn) return null;
+      if (this.state.turn) return busy;
+      if (this.ctx.storage.kv.get(undoneBuildKey)) return undoneBuild;
       return this.appHost().publish(this.name, replaces);
     });
-    if (!result) return busy;
+    if ("error" in result) return result;
     const label = this.appLabel();
     if (!result.ok) {
       const error =
@@ -757,7 +777,7 @@ export class Workspace extends Think<Env, ConversationState> {
   async setSecret(name: string, value: unknown): Promise<DeveloperChange> {
     if (!this.appStarted()) return notStartedYet;
     const label = this.appLabel();
-    return this.env.APP_HOSTS.getByName(label).setSecret(this.name, label, name, value);
+    return this.appHost(label).setSecret(this.name, label, name, value);
   }
 
   /** Removes a secret from the app's env at once. */
@@ -767,8 +787,15 @@ export class Workspace extends Think<Env, ConversationState> {
 
   /** Deletes the app's app host, before the Workspace itself is deleted (ADR 0009). Undoing the Turn that started the app removes it too (see `forgetApp`). */
   async removeApp(): Promise<void> {
+    this.appRemoved = true;
     const label = this.ctx.storage.kv.get<string>(appLabelKey);
-    if (label) await this.env.APP_HOSTS.getByName(label).remove(this.name);
+    try {
+      if (label) await this.env.APP_HOSTS.getByName(label).remove(this.name);
+    } catch (error) {
+      // The Workspace isn't deleted either, so its app goes on working.
+      this.appRemoved = false;
+      throw error;
+    }
   }
 
   /** The Preview's errors and warnings since it took Build `hash`, or null if it runs another (see `AppHost.problemsSince`). */
@@ -832,9 +859,11 @@ export class Workspace extends Think<Env, ConversationState> {
    */
   private async sendToAppHost(build: Build): Promise<void> {
     if (this.ctx.storage.kv.get<string>(appSentKey) === build.hash) return;
+    // Until it's taken, so a restart meanwhile can't leave an older hash standing for it.
+    this.ctx.storage.kv.put(appSentKey, "sending");
     for (let attempt = 0; attempt < 3; attempt++) {
       const label = this.appLabel();
-      const { accepted } = await this.env.APP_HOSTS.getByName(label).receiveBuild(this.name, label, runnable(build));
+      const { accepted } = await this.appHost(label).receiveBuild(this.name, label, runnable(build));
       if (accepted) {
         this.ctx.storage.kv.put(appSentKey, build.hash);
         return;
@@ -1019,8 +1048,10 @@ export class Workspace extends Think<Env, ConversationState> {
   /**
    * Starts a Turn for the Developer's message, unless one is running. The
    * Turn carries on after this returns; Conversation sockets follow it.
+   * `developer` is whose list the Workspace is on, in case `initialise` was cut short.
    */
-  async startTurn(request: TurnRequest): Promise<DeveloperChange> {
+  async startTurn(request: TurnRequest, developer?: string): Promise<DeveloperChange> {
+    if (developer) this.ctx.storage.kv.put(developerKey, developer);
     // In line with Package work, so a save or an add that arrived first lands
     // before the lock, and the Turn is told about it.
     return this.exclusive(async () => {
@@ -1028,12 +1059,19 @@ export class Workspace extends Think<Env, ConversationState> {
       const startedAt = new Date().toISOString();
       // In case the Turn leaves the app broken and has to be undone.
       this.files.copyAside();
-      this.ctx.storage.kv.put<TurnCopy>(copyKey, { startedAt, appStarted: this.appStarted() });
+      const previewBuild = this.ctx.storage.kv.get(undoneBuildKey) ? null : (this.ctx.storage.kv.get<string>(appSentKey) ?? null);
+      this.ctx.storage.kv.put<TurnCopy>(copyKey, { startedAt, appStarted: this.appStarted(), previewBuild });
       this.setState({ ...this.state, turn: { startedAt, stage: "working" } });
       // The Turn runs in an alarm of its own, which ends when the Turn does,
       // so its logs reach Workers Logs. Run in the background of this call
       // instead, they never did.
-      await this.schedule(0, "driveTurn", { request, startedAt }, { retry: { maxAttempts: 1 } });
+      try {
+        await this.schedule(0, "driveTurn", { request, startedAt }, { retry: { maxAttempts: 1 } });
+      } catch (error) {
+        // No Turn will run to lift the lock.
+        this.setState({ ...this.state, turn: null });
+        throw error;
+      }
       return { ok: true };
     });
   }
@@ -1148,8 +1186,9 @@ export class Workspace extends Think<Env, ConversationState> {
       lastTurn.noApp = !startedNow;
       lastTurn.asked = askedIn(this.messages.at(-1));
       this.logTurn(startedAt, lastTurn, log);
-      this.setState({ ...this.state, turn: null, lastTurn });
+      // First, as the page reads the app's name again when it's told the Turn has ended.
       await this.updateList();
+      this.setState({ ...this.state, turn: null, lastTurn });
     }
   }
 
@@ -1175,6 +1214,8 @@ export class Workspace extends Think<Env, ConversationState> {
       // the files are back, a restart or a failure still finds the Turn undone.
       this.files.restoreCopy();
       this.ctx.storage.kv.put<TurnCopy>(copyKey, { ...copy, undone: true });
+      const previewBuild = this.ctx.storage.kv.get<string>(appSentKey);
+      if (previewBuild && copy.previewBuild !== undefined && previewBuild !== copy.previewBuild) this.ctx.storage.kv.put(undoneBuildKey, true);
       if (!copy.appStarted) for (const key of appKeys) this.ctx.storage.kv.delete(key);
       // deferred: a restart before this line leaves the old app host unreached and the list naming the old app, until a later start renames it; fix if undoing starts shows up in the restart logs.
       if (!copy.appStarted && label) await this.forgetApp(label);
@@ -1260,6 +1301,8 @@ interface TurnCopy {
   startedAt: string;
   /** Whether the app had started when the files were copied. */
   appStarted: boolean;
+  /** The hash of the Build the Preview ran then, or null without one that could be published. A Turn that was running when this was deployed has none. */
+  previewBuild?: string | null;
   /** Set once the files have been put back. */
   undone?: boolean;
 }

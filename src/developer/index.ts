@@ -111,9 +111,9 @@ export class Developer extends DurableObject<Env> {
     return { ...record, changedAt: record.createdAt, publishedAt: null };
   }
 
-  /** Gives the list the name and the Template the Agent chose when it started the app. */
+  /** Gives the list the name and the Template the Agent chose when it started the app. Told again, it keeps the name it has, which the Developer may have changed. */
   appStarted(id: string, name: string, template: string): void {
-    this.ctx.storage.sql.exec("UPDATE workspaces SET name = ?, template = ? WHERE id = ?", name, template, id);
+    this.ctx.storage.sql.exec("UPDATE workspaces SET name = ?, template = ? WHERE id = ? AND template = ''", name, template, id);
   }
 
   /** Lists a Workspace as it was before its app started, after undoing the Turn that started it (ADR 0018). */

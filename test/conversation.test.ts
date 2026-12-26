@@ -5,13 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import { addedSecretNote, checkWait, waitLimits } from "../src/agent";
 import type { Builder } from "../src/builder";
 import { cachingBuilder, tooBigToBuild } from "../src/builder/isolated";
+import type { WorkspaceRecord } from "../src/developer";
 import type { PackageStatus } from "../src/packages";
 import { restartedDuringTurn, type ConversationState, type LastTurn } from "../src/shared/conversation";
 import type { CheckReport, Workspace } from "../src/workspace";
 import type { TestReport } from "../src/shared/test-report";
 import { askedSecretValue, brokenCount, buildableIndex, failingTest, fixedCount, twoLines } from "./fixtures/agent-scripts";
 import { summaryReply } from "./fixtures/fake-anthropic";
-import { call, create } from "./helpers/api";
+import { call, create, createFromMessage } from "./helpers/api";
 import { testAccess } from "./helpers/access";
 import { connect, history, runTurn, startTurn, textOf, toolResults, turnEnd, turnLines, turnStart, upgrade, type Conversation } from "./helpers/conversation";
 
@@ -597,6 +598,29 @@ describe("the Agent's own tools", () => {
   });
 });
 
+describe("a Turn that can't start", () => {
+  it("refuses a message too long to keep, for a new app and for one there is", async () => {
+    const workspace = await create("Long message");
+    const message = "a".repeat(200_001);
+    for (const path of ["/api/workspaces", `/api/workspaces/${workspace.id}/turns`]) {
+      const response = await call(path, { method: "POST", body: { message } });
+      expect(response.status).toBe(413);
+      expect(await response.json()).toEqual({ error: "Your message is too long. Keep it to 200,000 characters." });
+    }
+  });
+
+  it("leaves the Workspace unlocked when the Turn can't be scheduled", async () => {
+    const workspace = await create("Unscheduled");
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), async (instance: Workspace) => {
+      const schedule = vi.spyOn(instance, "schedule").mockRejectedValueOnce(new Error("no room"));
+      await expect(instance.startTurn("Hi")).rejects.toThrow("no room");
+      schedule.mockRestore();
+      expect(instance.state.turn).toBeNull();
+    });
+    expect((await call(`/api/workspaces/${workspace.id}/files/src/a.ts`, { method: "PUT", text: "export {};\n" })).status).toBe(204);
+  });
+});
+
 describe("a restart during a Turn", () => {
   /**
    * Restarts the Workspace during the Turn that started at the end of the
@@ -665,6 +689,25 @@ describe("a restart during a Turn", () => {
     const line = expect.objectContaining({ status: "aborted", error: restartedDuringTurn, startedAt: await lastStartedAt(workspace.id), addons: ["storage"] });
     expect(await turnLines(() => restart(workspace.id, conversation))).toEqual([line]);
     expect(await turnLines(() => restart(workspace.id, conversation, { stage: "checking", restarted: true }))).toEqual([line]);
+  });
+
+  it("gives the Developer's list the app's name when the restart came while the app was starting", async () => {
+    const workspace = await createFromMessage("[script:say-hello] A sign-up sheet");
+    const conversation = await connect(workspace.id);
+    await conversation.next((frame) => frame.type === "cf_agent_state" && frame.state?.turn === null);
+    // What start_app had done when the Workspace restarted.
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), async (instance) => {
+      await (instance as unknown as { fill(template: string, name: string): Promise<unknown> }).fill("worker", "Sunday Runs");
+    });
+
+    expect(await restart(workspace.id, conversation)).toMatchObject({ startedApp: true, checkErrors: 0, restored: false });
+    const listed = async () => (await (await call(`/api/workspaces/${workspace.id}`)).json<{ workspace: WorkspaceRecord }>()).workspace;
+    expect(await listed()).toMatchObject({ name: "Sunday Runs", template: "worker" });
+    expect((await call(`/api/workspaces/${workspace.id}`, { method: "PATCH", body: { name: "Club runs" } })).status).toBe(200);
+    // Told again, as when the list's answer was lost, it keeps the Developer's own name.
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), (_instance, state) => state.storage.kv.put("app:to-list", { name: "Sunday Runs", template: "worker" }));
+    await runTurn(workspace.id, conversation, "[script:say-hello] Hi");
+    expect(await listed()).toMatchObject({ name: "Club runs", template: "worker" });
   });
 
   it("ends the Turn without a Check when the Workspace restarts again while ending it", async () => {

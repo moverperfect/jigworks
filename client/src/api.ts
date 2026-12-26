@@ -238,7 +238,8 @@ export async function getDeployment(id: string): Promise<Deployment> {
 /**
  * Publishes the Build the Preview runs as the Deployment, in place of the one
  * whose Build is `replaces`, or none. Fails with status 409 if the Deployment
- * has changed since, during a Turn, or before the first successful Build.
+ * has changed since, during a Turn, before the first successful Build, or
+ * while the Preview runs the Build of an undone Turn.
  */
 export async function publish(id: string, replaces: string | null): Promise<Deployment> {
   return request("POST", `${workspaceApiPath(id)}/deployment`, { replaces });

@@ -39,6 +39,8 @@ export function StartPage() {
     } catch (caught) {
       setError(toApiError(caught));
       setSending(false);
+      // An app left half made is on the list, where it can be deleted.
+      workspaces.reload();
     }
   }
 
