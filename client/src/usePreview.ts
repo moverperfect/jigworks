@@ -77,7 +77,8 @@ export function usePreviewFrame(id: string, build: BuildReport | null, visible: 
 
   // The first successful Build starts the Preview.
   const onGoodBuild = useEffectEvent(() => {
-    if (!ready) info.reload();
+    // Not quietly: if this read fails there's no app to keep showing, so the page says so.
+    if (!ready) info.retry();
   });
   useEffect(() => {
     if (goodHash) onGoodBuild();

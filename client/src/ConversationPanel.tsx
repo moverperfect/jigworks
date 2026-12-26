@@ -204,6 +204,8 @@ export function ConversationPanel({
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
+          // Sending clears the box, so nothing typed meanwhile is lost.
+          readOnly={posting}
           aria-describedby={turnRunning || unsavedChanges ? `${headingId}-hint` : undefined}
         />
         {error && <ErrorMessage error={error} />}
