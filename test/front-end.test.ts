@@ -13,7 +13,7 @@ import { call, create } from "./helpers/api";
 
 // The fake registry's React, laid out as the Workspace's Packages are.
 const react = Object.fromEntries(
-  Object.entries(registryPackages.find((fake) => fake.name === "react")!.versions["19.3.1"]!.files).map(([path, text]) => [
+  Object.entries(Object.values(registryPackages.find((fake) => fake.name === "react")!.versions)[0]!.files).map(([path, text]) => [
     `node_modules/react/${path}`,
     text,
   ]),

@@ -1,4 +1,5 @@
-import type { FakePackage } from "./fake-registry.ts";
+import type { FakePackage, FakeVersion } from "./fake-registry.ts";
+import { templateVersions } from "./template-packages.ts";
 
 // The Packages the fake npm registry serves in tests (see vitest.config.ts),
 // besides the real Hono it serves from the platform's own copy.
@@ -9,127 +10,102 @@ const files = (name: string) => ({
   "index.d.ts": "export declare const name: string;\n",
 });
 
+/** A made-up Package for a Template, published as each version a Template asks for. */
+const forTemplates = (name: string, exports: object, contents: FakeVersion["files"]): FakePackage => ({
+  name,
+  versions: Object.fromEntries(
+    templateVersions(name).map((version) => [
+      version,
+      { ageHours: 240, files: { "package.json": JSON.stringify({ name, version, exports }), ...contents } },
+    ]),
+  ),
+});
+
 export const registryPackages: FakePackage[] = [
   // The Worker + React Template's Packages: just enough of React and its
   // types for the Template to pass a Check and bundle.
-  {
-    name: "react",
-    versions: {
-      "19.3.1": {
-        ageHours: 240,
-        files: {
-          "package.json": JSON.stringify({
-            name: "react",
-            version: "19.3.1",
-            exports: { ".": "./index.js", "./jsx-runtime": "./jsx-runtime.js" },
-          }),
-          "index.js": [
-            "export const StrictMode = ({ children }) => children;",
-            "export const useState = (initial) => [typeof initial === 'function' ? initial() : initial, () => {}];",
-            "export const useEffect = () => {};",
-            "",
-          ].join("\n"),
-          "jsx-runtime.js":
-            "export const jsx = (type, props) => ({ type, props });\nexport const jsxs = jsx;\nexport const Fragment = Symbol('Fragment');\n",
-        },
-      },
+  forTemplates(
+    "react",
+    { ".": "./index.js", "./jsx-runtime": "./jsx-runtime.js" },
+    {
+      "index.js": [
+        "export const StrictMode = ({ children }) => children;",
+        "export const useState = (initial) => [typeof initial === 'function' ? initial() : initial, () => {}];",
+        "export const useEffect = () => {};",
+        "",
+      ].join("\n"),
+      "jsx-runtime.js":
+        "export const jsx = (type, props) => ({ type, props });\nexport const jsxs = jsx;\nexport const Fragment = Symbol('Fragment');\n",
     },
-  },
-  {
-    name: "react-dom",
-    versions: {
-      "19.3.1": {
-        ageHours: 240,
-        files: {
-          "package.json": JSON.stringify({
-            name: "react-dom",
-            version: "19.3.1",
-            // As React's own, which lists its Node build before its browser build.
-            exports: {
-              "./client": "./client.js",
-              "./server": { node: "./server.node.js", worker: "./server.browser.js", browser: "./server.browser.js", default: "./server.node.js" },
-            },
-          }),
-          "client.js": "export const createRoot = (element) => ({ render: (node) => { element.textContent = String(node.type); } });\n",
-          // Renders the fake React's elements, calling function components with their props.
-          "server.browser.js": [
-            "const escape = (text) => String(text).replace(/[&<>\"]/g, (char) => `&#${char.charCodeAt(0)};`);",
-            "export function renderToString(node) {",
-            "  if (node == null || typeof node === 'boolean') return '';",
-            "  if (Array.isArray(node)) return node.map(renderToString).join('');",
-            "  if (typeof node !== 'object') return escape(node);",
-            "  const { type, props } = node;",
-            "  if (typeof type === 'function') return renderToString(type(props));",
-            "  const attributes = Object.entries(props)",
-            "    .filter(([name, value]) => name !== 'children' && typeof value !== 'function')",
-            "    .map(([name, value]) => ` ${name === 'className' ? 'class' : name}=\"${escape(value)}\"`)",
-            "    .join('');",
-            "  return `<${type}${attributes}>${renderToString(props.children)}</${type}>`;",
-            "}",
-            "",
-          ].join("\n"),
-          "server.node.js": 'export const renderToString = () => {\n  throw new Error("The Node build");\n};\n',
-        },
-      },
+  ),
+  forTemplates(
+    "react-dom",
+    // As React's own, which lists its Node build before its browser build.
+    {
+      "./client": "./client.js",
+      "./server": { node: "./server.node.js", worker: "./server.browser.js", browser: "./server.browser.js", default: "./server.node.js" },
     },
-  },
-  {
-    name: "@types/react",
-    versions: {
-      "19.3.0": {
-        ageHours: 240,
-        files: {
-          "package.json": JSON.stringify({
-            name: "@types/react",
-            version: "19.3.0",
-            exports: { ".": { types: "./index.d.ts" }, "./jsx-runtime": { types: "./jsx-runtime.d.ts" } },
-          }),
-          "index.d.ts": [
-            'import type { JSX } from "./jsx-runtime";',
-            "export type ReactNode = string | number | boolean | null | undefined | JSX.Element | ReactNode[];",
-            "export type SetStateAction<S> = S | ((previous: S) => S);",
-            "export declare function useState<S>(initial: S | (() => S)): [S, (action: SetStateAction<S>) => void];",
-            "export declare function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;",
-            "export declare function StrictMode(props: { children?: ReactNode }): JSX.Element;",
-            "",
-          ].join("\n"),
-          "jsx-runtime.d.ts": [
-            "export declare namespace JSX {",
-            "  interface Element { type: unknown; props: unknown }",
-            "  interface ElementChildrenAttribute { children: {} }",
-            "  interface IntrinsicElements { [name: string]: { [prop: string]: unknown } }",
-            "}",
-            "export declare function jsx(type: unknown, props: unknown, key?: unknown): JSX.Element;",
-            "export declare const jsxs: typeof jsx;",
-            "export declare const Fragment: unique symbol;",
-            "",
-          ].join("\n"),
-        },
-      },
+    {
+      "client.js": "export const createRoot = (element) => ({ render: (node) => { element.textContent = String(node.type); } });\n",
+      // Renders the fake React's elements, calling function components with their props.
+      "server.browser.js": [
+        "const escape = (text) => String(text).replace(/[&<>\"]/g, (char) => `&#${char.charCodeAt(0)};`);",
+        "export function renderToString(node) {",
+        "  if (node == null || typeof node === 'boolean') return '';",
+        "  if (Array.isArray(node)) return node.map(renderToString).join('');",
+        "  if (typeof node !== 'object') return escape(node);",
+        "  const { type, props } = node;",
+        "  if (typeof type === 'function') return renderToString(type(props));",
+        "  const attributes = Object.entries(props)",
+        "    .filter(([name, value]) => name !== 'children' && typeof value !== 'function')",
+        "    .map(([name, value]) => ` ${name === 'className' ? 'class' : name}=\"${escape(value)}\"`)",
+        "    .join('');",
+        "  return `<${type}${attributes}>${renderToString(props.children)}</${type}>`;",
+        "}",
+        "",
+      ].join("\n"),
+      "server.node.js": 'export const renderToString = () => {\n  throw new Error("The Node build");\n};\n',
     },
-  },
-  {
-    name: "@types/react-dom",
-    versions: {
-      "19.3.0": {
-        ageHours: 240,
-        files: {
-          "package.json": JSON.stringify({
-            name: "@types/react-dom",
-            version: "19.3.0",
-            exports: { "./client": { types: "./client.d.ts" }, "./server": { types: "./server.d.ts" } },
-          }),
-          "server.d.ts": 'import type { ReactNode } from "react";\nexport declare function renderToString(element: ReactNode): string;\n',
-          "client.d.ts": [
-            'import type { ReactNode } from "react";',
-            "export interface Root { render(children: ReactNode): void }",
-            "export declare function createRoot(container: Element | DocumentFragment): Root;",
-            "",
-          ].join("\n"),
-        },
-      },
+  ),
+  forTemplates(
+    "@types/react",
+    { ".": { types: "./index.d.ts" }, "./jsx-runtime": { types: "./jsx-runtime.d.ts" } },
+    {
+      "index.d.ts": [
+        'import type { JSX } from "./jsx-runtime";',
+        "export type ReactNode = string | number | boolean | null | undefined | JSX.Element | ReactNode[];",
+        "export type SetStateAction<S> = S | ((previous: S) => S);",
+        "export declare function useState<S>(initial: S | (() => S)): [S, (action: SetStateAction<S>) => void];",
+        "export declare function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;",
+        "export declare function StrictMode(props: { children?: ReactNode }): JSX.Element;",
+        "",
+      ].join("\n"),
+      "jsx-runtime.d.ts": [
+        "export declare namespace JSX {",
+        "  interface Element { type: unknown; props: unknown }",
+        "  interface ElementChildrenAttribute { children: {} }",
+        "  interface IntrinsicElements { [name: string]: { [prop: string]: unknown } }",
+        "}",
+        "export declare function jsx(type: unknown, props: unknown, key?: unknown): JSX.Element;",
+        "export declare const jsxs: typeof jsx;",
+        "export declare const Fragment: unique symbol;",
+        "",
+      ].join("\n"),
     },
-  },
+  ),
+  forTemplates(
+    "@types/react-dom",
+    { "./client": { types: "./client.d.ts" }, "./server": { types: "./server.d.ts" } },
+    {
+      "server.d.ts": 'import type { ReactNode } from "react";\nexport declare function renderToString(element: ReactNode): string;\n',
+      "client.d.ts": [
+        'import type { ReactNode } from "react";',
+        "export interface Root { render(children: ReactNode): void }",
+        "export declare function createRoot(container: Element | DocumentFragment): Root;",
+        "",
+      ].join("\n"),
+    },
+  ),
   {
     name: "@fake/a",
     versions: {

@@ -11,6 +11,7 @@ import type { CheckReport, Workspace } from "../src/workspace";
 import type { TestReport } from "../src/shared/test-report";
 import { askedSecretValue, brokenCount, buildableIndex, failingTest, fixedCount, twoLines } from "./fixtures/agent-scripts";
 import { summaryReply } from "./fixtures/fake-anthropic";
+import { templateHono } from "./fixtures/template-packages";
 import { call, create } from "./helpers/api";
 import { testAccess } from "./helpers/access";
 import { connect, history, runTurn, startTurn, textOf, toolResults, turnEnd, turnLines, turnStart, upgrade, type Conversation } from "./helpers/conversation";
@@ -440,7 +441,7 @@ describe("the Agent's own tools", () => {
     const [, reply] = await history(workspace.id);
     const said = textOf(reply!);
     // The listing: the version, then its declarations and package.json, and none of its scripts.
-    expect(said).toContain("hono 4.13.19");
+    expect(said).toContain(`hono ${templateHono}`);
     expect(said).toContain("\ndist/types/index.d.ts\n");
     expect(said).toContain("\npackage.json");
     expect(said).not.toContain("dist/index.js");

@@ -8,10 +8,15 @@ import { fakeRegistry } from "./test/fixtures/fake-registry.ts";
 import { fakeResend } from "./test/fixtures/fake-resend.ts";
 import { realPackage } from "./test/fixtures/real-package.mjs";
 import { registryPackages } from "./test/fixtures/registry-data.ts";
+import { templateVersions } from "./test/fixtures/template-packages.ts";
 
 // The Templates' Hono is the real one, so their apps and the add-ons run as a
-// Developer's would: just the parts the Templates and add-ons import.
-const registry = fakeRegistry([realPackage("hono", [".", "./cookie", "./etag", "./html"]), ...registryPackages]);
+// Developer's would: just the parts the Templates and add-ons import, from the
+// platform's own copy, published as the versions the Templates ask for.
+const registry = fakeRegistry([
+  realPackage("hono", [".", "./cookie", "./etag", "./html"], templateVersions("hono")),
+  ...registryPackages,
+]);
 const anthropicKey = "test-anthropic-key";
 const anthropic = fakeAnthropic(agentScripts, { apiKey: anthropicKey });
 

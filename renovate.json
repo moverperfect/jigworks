@@ -1,0 +1,41 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Europe/London",
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "packageRules": [
+    {
+      "description": "Held back: these move together, by hand. The vitest plugin's newer versions crash CI and 1.4.0 fails under vitest 5, wrangler stays on the plugin's version, and the Tester is built from vitest's own parts. See \"vitest stays on 4\" and \"The Tester's vitest\" in docs/development.md.",
+      "matchPackageNames": ["vitest", "@vitest/**", "@sinonjs/fake-timers", "@cloudflare/vitest-plugin", "wrangler"],
+      "enabled": false
+    },
+    {
+      "description": "Held back: pinned to the version Think uses, so it moves by hand with Think. See \"Anthropic\" in docs/development.md.",
+      "matchPackageNames": ["@ai-sdk/anthropic"],
+      "enabled": false
+    },
+    {
+      "description": "Held back: the overrides only lift the test tools' pins to a patched version, and go once those tools pin one themselves. See \"Overrides\" in docs/development.md.",
+      "matchDepTypes": ["pnpm.overrides"],
+      "enabled": false
+    },
+    {
+      "description": "Held back: the repo's own pnpm stays on 9, since pnpm 11 and later would drop the overrides and the vitest plugin's patch. See \"pnpm\" under \"Dependency updates\" in docs/development.md. The Templates' pnpm still updates.",
+      "matchPackageNames": ["pnpm"],
+      "matchFileNames": ["package.json"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "One pull request: Think, the Agents SDK and Think's file store need matching versions of each other.",
+      "matchPackageNames": ["agents", "@cloudflare/think", "@cloudflare/shell"],
+      "groupName": "Agents SDK"
+    },
+    {
+      "description": "One pull request: @ai-sdk/react pins the exact version of ai it uses, so updating one alone would install two copies.",
+      "matchPackageNames": ["ai", "@ai-sdk/react"],
+      "groupName": "AI SDK"
+    }
+  ]
+}
