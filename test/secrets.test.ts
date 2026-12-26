@@ -1,26 +1,14 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import type { BuildReport } from "../src/shared/build-report";
 import type { Deployment } from "../src/shared/deployment";
-import { accessToken, testAccess } from "./helpers/access";
-import { call, create } from "./helpers/api";
+import { testAccess } from "./helpers/access";
+import { build, call, create, open, save, waitFor } from "./helpers/api";
 import { connect, history, runTurn, textOf } from "./helpers/conversation";
 
 // App secrets: the Developer gives a Workspace secrets, which its app reads
 // from env in the Preview and the Deployment. The Agent sees their names,
 // and the platform keeps their values out of what the Agent reads (ADR 0016).
-
-const build = async (id: string) => {
-  const response = await call(`/api/workspaces/${id}/build`, { method: "POST" });
-  expect(response.status).toBe(200);
-  return response.json<BuildReport>();
-};
-
-const save = async (id: string, path: string, text: string) => {
-  const response = await call(`/api/workspaces/${id}/files/${path}`, { method: "PUT", text });
-  expect(response.status).toBe(204);
-};
 
 const setSecret = (id: string, name: string, value: unknown, email?: string) =>
   call(`/api/workspaces/${id}/secrets/${name}`, { method: "PUT", body: { value }, email });
@@ -66,10 +54,7 @@ const inPreview = async (id: string, path: string) => {
   return (await exports.default.fetch(new Request(page, { headers: { Cookie: cookie, "Sec-Fetch-Dest": "iframe" } }))).text();
 };
 
-const inDeployment = async (url: string, path: string) => {
-  const token = await accessToken({ email: "colleague@example.com" }, { audience: testAccess.appsAudience });
-  return (await exports.default.fetch(new Request(new URL(path, url), { headers: { "Cf-Access-Jwt-Assertion": token } }))).text();
-};
+const inDeployment = async (url: string, path: string) => (await open(new URL(path, url))).text();
 
 describe("a Workspace's secrets", () => {
   it("can be added, replaced and removed, and their values are never shown again", async () => {
@@ -209,11 +194,7 @@ describe("hiding a secret's value", () => {
     await setSecret(workspace.id, "PEM", '-----BEGIN KEY-----\nabc"def\\ghi\n-----END KEY-----');
     const agent = env.WORKSPACES.getByName(workspace.id);
     expect((await agent.requestPreview({ method: "GET", path: "/" })).body).toBe('{"pem":"[secret PEM]"}');
-    let logs: { message: string }[] = [];
-    for (let attempt = 0; attempt < 50 && logs.length === 0; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      logs = await agent.previewLogs();
-    }
+    const logs = await waitFor(() => agent.previewLogs(), (lines) => lines.length > 0);
     expect(logs.map(({ message }) => message)).toEqual(['{"pem":"[secret PEM]"}']);
   });
 
@@ -355,11 +336,7 @@ describe("the Agent and secrets", () => {
     const { headers } = await agent.requestPreview({ method: "GET", path: "/cookies" });
     expect(headers["set-cookie"]).toBe("__Host-b=2; Path=/; Secure; Comment=\n__Host-c=3; Path=/; Secure");
     expect((await agent.requestPreview({ method: "GET", path: "/log" })).body).toBe("logged");
-    let logs: { message: string }[] = [];
-    for (let attempt = 0; attempt < 50 && logs.length === 0; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      logs = await agent.previewLogs();
-    }
+    const logs = await waitFor(() => agent.previewLogs(), (lines) => lines.length > 0);
     expect(logs.map(({ message }) => message)).toEqual(["the key is [secret API_KEY]"]);
   });
 });

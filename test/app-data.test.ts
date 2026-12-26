@@ -1,27 +1,14 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import type { BuildReport } from "../src/shared/build-report";
 import type { Deployment } from "../src/shared/deployment";
 import type { TestReport } from "../src/shared/test-report";
-import { accessToken, testAccess } from "./helpers/access";
-import { call, create, waitFor } from "./helpers/api";
+import { build, call, create, open, save, waitFor } from "./helpers/api";
 import { connect, runTurn } from "./helpers/conversation";
 
 // App data: an app's Durable Object binding, with each instance a facet in
 // the app host, and the Preview's data kept apart from the Deployment's
 // (ADR 0006).
-
-const build = async (id: string) => {
-  const response = await call(`/api/workspaces/${id}/build`, { method: "POST" });
-  expect(response.status).toBe(200);
-  return response.json<BuildReport>();
-};
-
-const save = async (id: string, path: string, text: string) => {
-  const response = await call(`/api/workspaces/${id}/files/${path}`, { method: "PUT", text });
-  expect(response.status).toBe(204);
-};
 
 const wrangler = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -86,11 +73,7 @@ const inPreview = async (id: string, path: string) =>
   (await env.WORKSPACES.getByName(id).requestPreview({ method: "GET", path })).body;
 
 /** Sends the Deployment a request, as someone the apps' Access application let in. */
-const inDeployment = async (url: string, path: string) => {
-  const token = await accessToken({ email: "colleague@example.com" }, { audience: testAccess.appsAudience });
-  const response = await exports.default.fetch(new Request(new URL(path, url), { headers: { "Cf-Access-Jwt-Assertion": token } }));
-  return response.text();
-};
+const inDeployment = async (url: string, path: string) => (await open(new URL(path, url))).text();
 
 const publish = async (id: string, replaces: string | null) => {
   const response = await call(`/api/workspaces/${id}/deployment`, { method: "POST", body: { replaces } });

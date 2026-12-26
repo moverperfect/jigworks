@@ -6,22 +6,11 @@ import type { BuildReport } from "../src/shared/build-report";
 import { parseJsonc } from "../src/shared/jsonc";
 import wranglerConfig from "../wrangler.jsonc?raw";
 import { accessToken, testAccess } from "./helpers/access";
-import { call, create, waitFor } from "./helpers/api";
+import { build, call, create, open, save, tinyBuild, waitFor } from "./helpers/api";
 
 // The Preview, through the platform Worker as a browser sees it. Each
 // successful Build goes to the Workspace's app host, which runs it on a Dynamic Worker
 // (ADR 0009) and signs its Developer in itself (ADR 0013).
-
-const build = async (id: string) => {
-  const response = await call(`/api/workspaces/${id}/build`, { method: "POST" });
-  expect(response.status).toBe(200);
-  return response.json<BuildReport>();
-};
-
-const save = async (id: string, path: string, text: string) => {
-  const response = await call(`/api/workspaces/${id}/files/${path}`, { method: "PUT", text });
-  expect(response.status).toBe(204);
-};
 
 const preview = async (id: string) => {
   const response = await call(`/api/workspaces/${id}/preview`);
@@ -370,18 +359,7 @@ describe("the Preview", () => {
   it("moves to a new label if another Workspace already holds the one it was given", async () => {
     const workspace = await create("Preview Labels");
     const given = await env.WORKSPACES.getByName(workspace.id).appLabel();
-    const someoneElse = await env.APP_HOSTS.getByName(given).receiveBuild("another-workspace", given, {
-      hash: "x",
-      mainModule: "index.js",
-      modules: { "index.js": 'export default { fetch: () => new Response("not yours") };' },
-      compatibilityDate: "2026-10-01",
-      compatibilityFlags: [],
-      vars: {},
-      assets: {},
-      assetManifest: {},
-      assetSettings: { notFoundHandling: "none", runWorkerFirst: false },
-      durableObjects: {},
-    });
+    const someoneElse = await env.APP_HOSTS.getByName(given).receiveBuild("another-workspace", given, tinyBuild("x", "not yours"));
     expect(someoneElse.accepted).toBe(true);
 
     await build(workspace.id);
@@ -436,13 +414,7 @@ describe("a Preview with a front end", () => {
     const published = await call(`/api/workspaces/${workspace.id}/deployment`, { method: "POST", body: { replaces: null } });
     expect(published.status).toBe(200);
     const { url } = await published.json<{ url: string }>();
-    const open = async (path: string) =>
-      exports.default.fetch(
-        new Request(new URL(path, url), {
-          headers: { "Cf-Access-Jwt-Assertion": await accessToken({ email: "colleague@example.com" }, { audience: testAccess.appsAudience }) },
-        }),
-      );
-    expect([await served(await open("/logo.png")), await served(await open("/fonts/body.woff2"))]).toEqual(expected);
+    expect([await served(await open(new URL("/logo.png", url))), await served(await open(new URL("/fonts/body.woff2", url)))]).toEqual(expected);
 
     // Bytes that would read as the same text make a new Build.
     await write("public/logo.png", png.with(9, 0xfe));
