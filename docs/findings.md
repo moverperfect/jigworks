@@ -840,7 +840,7 @@ Locally, ten rounds in the finished app, with a fresh Builder. Each round's new 
 
 - **Every Build passed,** each with a new hash, and every Check found no errors.
 - **esbuild's memory** stays at its peak, since linear memory never shrinks. An earlier run in a fresh Builder went the same way, from 211 MB to 301 MB.
-- **The cost of sending the files:** a stream of 9,513 files and 36.6 MB for each new Build, which one call couldn't carry (32 MiB). The Builder took 0.7–1.0 s to receive it, about 4% of the Build, on a machine with a load average over 30 from other work. A reused Build sends nothing. The Builder logs it as `receivingMs`. Deployed, it reads 0: the clock didn't move while the stream arrived, so it measures nothing there.
+- **The cost of sending the files:** a stream of 9,513 files and 36.6 MB for each new Build, which one call couldn't carry (32 MiB). The Builder took 0.7–1.0 s to receive it, about 4% of the Build, on a machine with a load average over 30 from other work. A reused Build sends nothing. The Builder logged it as `receivingMs`. Deployed, it read 0: the clock didn't move while the stream arrived, so it measured nothing there, and is gone.
 - **Hash and output unchanged:** the hash is computed as before from every file, type declarations included. The Build tests check it against the old one, and check a Builder's Build equals one made in this isolate (`test/builder.test.ts`).
 
 **A Turn,** with the scripted model, locally, in a second copy of the app whose first message picked the `break-then-fix` script (`scripts/large-workspace.mjs`'s `turn`):

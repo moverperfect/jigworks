@@ -11,7 +11,6 @@ import {
 } from "@cloudflare/think";
 import type { Connection, ConnectionContext } from "agents";
 import type { ToolSet } from "ai";
-import tsRust from "ts-rust-wasm/ts_rust.wasm";
 import {
   agentModel,
   agentTools,
@@ -34,7 +33,6 @@ import {
   newAppLabel,
   previewHost,
   runnable,
-  type AppLogEntry,
   type PreviewExchange,
   type PreviewRequest,
   type SignInDestination,
@@ -45,15 +43,15 @@ import { filesOf } from "../builder/bundling";
 import { nameOf } from "../builder/hash";
 import { checkerId, checkInDynamicWorker } from "../checker/isolated";
 import { isHidden, isPackagePath, normalisePath, storeFiles, textOrBytes, WorkspaceStore, type Files } from "../files";
-import { Packages, type PackageStatus } from "../packages";
+import { Packages } from "../packages";
 import { registryClient, type Registry } from "../packages/registry";
-import { isWarning, type PreviewProblems } from "../shared/app-logs";
+import { isWarning, type AppLogEntry, type PreviewProblems } from "../shared/app-logs";
 import type { BuildReport } from "../shared/build-report";
 import type { Deployment } from "../shared/deployment";
 import type { Secret } from "../shared/secret";
-import type { CheckReport, Problem, Severity } from "../shared/check-report";
+import type { CheckReport, PackageStatus, Problem, Severity } from "../shared/check-report";
 import { validateWorkspaceName } from "../shared/workspace-name";
-import { testFailures, testReportWithin, type TestCounts, type TestFileReport, type TestReport } from "../shared/test-report";
+import { countTests, type TestCounts, testFailures, type TestFileReport, type TestReport, testReportWithin } from "../shared/test-report";
 import { bundleTestsInDynamicWorker, isTestFile, testInDynamicWorkers, vitestTypes, vitestTypesId } from "../tester";
 import {
   idleState,
@@ -64,8 +62,6 @@ import {
   type TurnStage,
 } from "../shared/conversation";
 import { addonHeading, addonWithNeeds, getTemplate, hasAddon, type Addon } from "../templates";
-
-export type { CheckReport, TestReport };
 
 /** A Workspace file for the editor: its text, or word that it isn't text. */
 export type OpenedFile = { text: string } | { binary: true };
@@ -545,7 +541,7 @@ export class Workspace extends Think<Env, ConversationState> {
       }
       // The platform's `vitest` comes last, so a Package can't stand in for it (ADR 0017).
       const snapshot = new Map([...own, ...this.packages.declarations(), ...vitestTypes()]);
-      const { problems, projects, crashed } = await checkInDynamicWorker(this.env.LOADER, tsRust, snapshot);
+      const { problems, projects, crashed } = await checkInDynamicWorker(this.env.LOADER, snapshot);
       const report: CheckReport = {
         ranAt,
         projects,
@@ -583,7 +579,7 @@ export class Workspace extends Think<Env, ConversationState> {
       await this.install({ retryFailed: false });
       const own = this.files.contents();
       this.builder ??= isolatedBuilder(this.env.LOADER);
-      const { result, wasmMemoryBytes, receivingMs, cached } = await this.builder.build(this.withPackages(own), await this.inputs(own));
+      const { result, wasmMemoryBytes, cached } = await this.builder.build(this.withPackages(own), await this.inputs(own));
       const report: BuildReport = {
         ranAt,
         ok: result.ok,
@@ -612,7 +608,6 @@ export class Workspace extends Think<Env, ConversationState> {
           tailwindCandidates: result.ok ? (result.tailwindCandidates ?? null) : null,
           files: own.size + this.packages.fileCount(),
           wasmMemoryBytes,
-          receivingMs,
         }),
       );
       return report;
@@ -676,7 +671,7 @@ export class Workspace extends Think<Env, ConversationState> {
     return this.env.APP_HOSTS.getByName(label);
   }
 
-  /** The app's label, which names its app host and hostnames. Workspaces made before ticket 08 get one now. */
+  /** The app's label, which names its app host and hostnames. Made when first asked for; starting the app replaces it (see `fill`). */
   appLabel(): string {
     let label = this.ctx.storage.kv.get<string>(appLabelKey);
     if (!label) {
@@ -1368,12 +1363,6 @@ function withinBudget(problems: Problem[]): Problem[] {
     kept.push(problem);
   }
   return kept;
-}
-
-function countTests(files: TestFileReport[]): TestCounts {
-  const counts: TestCounts = { passed: 0, failed: 0, skipped: 0, todo: 0 };
-  for (const file of files) for (const test of file.tests) counts[test.state] += 1;
-  return counts;
 }
 
 function countBySeverity(problems: Problem[]): Record<Severity, number> {

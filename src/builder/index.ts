@@ -59,12 +59,6 @@ export interface MadeBuild {
   result: BuildResult;
   /** How far esbuild's linear memory grew in the Builder. */
   wasmMemoryBytes: Record<string, number>;
-  /**
-   * How long the Builder took to receive the files, locally. Deployed it reads
-   * 0, as the clock doesn't move while the stream arrives (#87, docs/findings.md).
-   * Null when no files were sent.
-   */
-  receivingMs: number | null;
 }
 
 /** What the Workspace builds with. */
@@ -142,14 +136,13 @@ export async function build(contents: ReadonlyMap<string, FileContent>, hash?: s
   const warnings = warningTexts.map(unplaced);
 
   await initLexer();
+  // The bundler gives one module, as text.
+  const main = modules[mainModule] as string;
   const missing = [
-    ...Object.entries(modules).flatMap(([name, module]) =>
-      missingImports(typeof module === "string" ? module : (module.js ?? "")).map(({ specifier }) => ({ name, specifier })),
+    ...missingImports(main).map(({ specifier }) => ({ name: mainModule, specifier })),
+    ...clientBundles.flatMap((path) =>
+      missingImports(assets[path] as string, { browser: true }).map(({ specifier }) => ({ name: path, specifier })),
     ),
-    ...clientBundles.flatMap((path) => {
-      const code = assets[path.startsWith("/") ? path : `/${path}`];
-      return typeof code === "string" ? missingImports(code, { browser: true }).map(({ specifier }) => ({ name: path, specifier })) : [];
-    }),
   ];
   if (missing.length > 0) {
     return fail(
@@ -157,8 +150,7 @@ export async function build(contents: ReadonlyMap<string, FileContent>, hash?: s
       { warnings, missingPackages: [...new Set(missing.map(({ specifier }) => specifier))] },
     );
   }
-  const main = modules[mainModule];
-  const exported = new Set(parse(typeof main === "string" ? main : (main?.js ?? ""))[1].map((name) => ("name" in name ? name.name : "")));
+  const exported = new Set(parse(main)[1].map((name) => ("name" in name ? name.name : "")));
   const unexported = Object.entries(bindings.durableObjects).filter(([, className]) => !exported.has(className));
   if (unexported.length > 0 || bindings.problems.length > 0) {
     return fail(

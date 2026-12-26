@@ -8,7 +8,7 @@ So the Workspace's Durable Object runs each Check in a Dynamic Worker. It loads 
 
 - Every Check copies its files into another isolate: 197 files for the Worker Template and 237 for the React Template.
 - If the Dynamic Worker's isolate is replaced after a heavy Check, only that Check's next call pays the cost of starting a new one. The Workspace's object is unaffected.
-- The Checker exists twice in the platform's code: as a module the Durable Object can call, and as a bundled Dynamic Worker built from the same source.
+- The Checker is packed as a Dynamic Worker, and the Durable Object itself works out only which tsconfigs a Check covers.
 - **Builds run in a Dynamic Worker too, since #87.** They first stayed in the Durable Object (Q46), where they fitted the Templates. A large app's Build, 122 Packages and 46.6 MB of Package text, reset the Durable Object every time, before esbuild had done much (`docs/findings.md`, "Builds of a large app"). The Builder is a Dynamic Worker reused by ID, as the Test bundler is (ADR 0017):
   - **Nothing is held whole.** The Durable Object reads each file only as it's needed: to hash it, then to send it. The hash is the same as before, made a megabyte at a time, so a Build's hash and output don't change for the same files.
   - **The files go as a stream,** one JSON line per file, because a call's arguments can carry at most 32 MiB and that app's files came to 36.6 MB. Type declarations, source maps and Markdown in the Packages stay behind. The tests' bundling sends its files the same way.

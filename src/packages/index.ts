@@ -5,8 +5,6 @@ import { registryClient, type Registry } from "./registry";
 import { manifestFields, newestVersion, noVersionMessage, resolve, type Manifest } from "./resolve";
 import { downloadTarball, TarballBudget, unpack } from "./tarball";
 
-export type { PackageStatus };
-
 /** The `package.json` that adds a Package, or why it can't be added. */
 export type AddResult =
   | { ok: true; name: string; version: string; packageJson: string }
@@ -125,7 +123,12 @@ export class Packages {
 
   /** Only the files a Check reads: type declarations and each Package's package.json. */
   declarations(): Map<string, string> {
-    return this.select(`WHERE ${declarationFilter}`);
+    return new Map(
+      this.storage.sql
+        .exec<{ name: string; path: string; content: string }>(`SELECT name, path, content FROM workspace_package_files WHERE ${declarationFilter}`)
+        .toArray()
+        .map(({ name, path, content }) => [`node_modules/${name}/${path}`, content]),
+    );
   }
 
   /** The paths, from its own folder, of `name`'s type declarations and package.json files, sorted. */
@@ -142,15 +145,6 @@ export class Packages {
       .exec<{ content: string }>(`SELECT content FROM workspace_package_files WHERE name = ? AND path = ? AND (${declarationFilter})`, name, path)
       .toArray();
     return row?.content ?? null;
-  }
-
-  private select(where: string): Map<string, string> {
-    return new Map(
-      this.storage.sql
-        .exec<{ name: string; path: string; content: string }>(`SELECT name, path, content FROM workspace_package_files ${where}`)
-        .toArray()
-        .map(({ name, path, content }) => [`node_modules/${name}/${path}`, content]),
-    );
   }
 
   /**

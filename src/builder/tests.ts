@@ -53,15 +53,15 @@ export async function bundleTests(snapshot: Snapshot, testFiles: string[], virtu
       define: { "process.env.NODE_ENV": '"test"' },
       sourcemap: true,
     });
-    const main = worker.modules[worker.mainModule];
-    code = typeof main === "string" ? main : (main?.js ?? "");
+    // The bundler gives one module, as text.
+    code = worker.modules[worker.mainModule] as string;
   } catch (error) {
     return { ok: false, errors: esbuildProblems(error) };
   }
   await initLexer();
   const mapAt = code.lastIndexOf(inlineSourceMap);
   // The Tester needs only the mappings, so the sources, most of the map, go.
-  const { sourcesContent: _, ...sourceMap } = mapAt === -1 ? {} : JSON.parse(new TextDecoder().decode(fromBase64(code.slice(mapAt + inlineSourceMap.length).trim())));
+  const { sourcesContent: _, ...sourceMap } = JSON.parse(new TextDecoder().decode(fromBase64(code.slice(mapAt + inlineSourceMap.length).trim())));
   // The bundle is one module, so a relative import left in it wasn't found either.
   const missing = missingImports(code, { relative: true });
   if (missing.length > 0) {
@@ -76,7 +76,7 @@ export async function bundleTests(snapshot: Snapshot, testFiles: string[], virtu
   }
   return {
     ok: true,
-    code: mapAt === -1 ? code : code.slice(0, mapAt),
+    code: code.slice(0, mapAt),
     sourceMap: JSON.stringify(sourceMap),
     compatibilityDate: config.compatibility_date,
     compatibilityFlags: config.compatibility_flags ?? [],

@@ -1,23 +1,24 @@
-import checkerWorker from "../generated/checker-worker.txt";
+import tsRust from "ts-rust-wasm/ts_rust.wasm";
 import { beforeDeadline } from "../apphost";
-import { projectsOf, type CheckResult, type Problem, type Snapshot } from "./index";
+import type { Snapshot } from "../builder/bundling";
+import checkerWorker from "../generated/checker-worker.txt";
+import { platformWorker } from "../platform-worker";
+import type { Problem } from "../shared/check-report";
+import { projectsOf } from "./index";
 import type { Checker } from "./worker";
 
-/** A Check run in a Dynamic Worker. */
-export interface IsolatedCheck extends CheckResult {
-  filesSent: number;
+/** What a Check in a Dynamic Worker found. */
+export interface IsolatedCheck {
+  problems: Problem[];
+  /** The tsconfig files that were checked, in order. */
+  projects: string[];
   /** Whether the checker crashed on a project, so checking the same files again may go differently. */
   crashed: boolean;
 }
 
-const compatibilityDate = "2026-10-01";
-/**
- * The Worker Loader reuses an isolate by ID, so the ID follows everything the
- * isolate is made from: the bundle, which records ts-rust's hash (see
- * scripts/pack-checker.mjs), and the compatibility date. A deploy that changes
- * either gets a fresh isolate, and no Check from before it is reused.
- */
-export const checkerId = `checker-${fnv1a(checkerWorker + compatibilityDate)}`;
+const checkerWithTsRust = platformWorker("checker", checkerWorker, async () => ({ "ts_rust.wasm": tsRust }));
+/** Changes when the Checker does, so no Check from before a deploy that changed it is reused. */
+export const checkerId = checkerWithTsRust.id;
 
 // The caller holds the Workspace's lock while it checks, so a Checker that
 // never answers mustn't hold it for good.
@@ -33,27 +34,20 @@ const checkTimeoutMs = 60_000;
  */
 export async function checkInDynamicWorker(
   loader: WorkerLoader,
-  tsRust: WebAssembly.Module,
   snapshot: Snapshot,
-  projects = projectsOf(snapshot),
   timeoutMs = checkTimeoutMs,
 ): Promise<IsolatedCheck> {
   const files = Object.fromEntries(snapshot);
-  const worker = loader.get(checkerId, async () => ({
-    compatibilityDate,
-    mainModule: "checker.js",
-    modules: { "checker.js": checkerWorker, "ts_rust.wasm": { wasm: tsRust } },
-    globalOutbound: null,
-  }));
-  const checker = worker.getEntrypoint<Checker>("Checker");
+  const checker = checkerWithTsRust.load(loader).getEntrypoint<Checker>("Checker");
+  const projects = projectsOf(snapshot);
 
   const problems: Problem[] = [];
   let crashed = false;
   for (const project of projects) {
     try {
-      const checked = await beforeDeadline(checker.check(files, [project]), Date.now() + timeoutMs);
+      const checked = await beforeDeadline(checker.check(files, project), Date.now() + timeoutMs);
       if (!checked) throw new Error(`it took more than ${timeoutMs / 1000} seconds.`);
-      problems.push(...checked.problems);
+      problems.push(...checked);
     } catch (error) {
       crashed = true;
       problems.push({
@@ -69,12 +63,5 @@ export async function checkInDynamicWorker(
       });
     }
   }
-  return { problems, projects, filesSent: snapshot.size, crashed };
-}
-
-/** A short, stable hash of a string. */
-export function fnv1a(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
-  return (hash >>> 0).toString(36);
+  return { problems, projects, crashed };
 }

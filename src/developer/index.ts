@@ -1,18 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import type { WorkspaceRecord } from "../shared/workspace";
 import { newAppName } from "../shared/workspace-name";
-
-/** What the start page shows for one Workspace. A type, not an interface, so it can type a row of the list's table. */
-export type WorkspaceRecord = {
-  id: string;
-  name: string;
-  /** The Template the app started from, or null until the Agent starts it (ADR 0018). */
-  template: string | null;
-  createdAt: string;
-  /** When a Turn, or the Developer's own save, last changed the app. */
-  changedAt: string;
-  /** When the app was last published, or null if it never has been. */
-  publishedAt: string | null;
-};
 
 // The list's schema version, in the key-value store. Version 2 added the times.
 const schemaKey = "schema";

@@ -4,8 +4,8 @@ import packedTypes from "../generated/vitest-types.txt";
 import { appLimits, beforeDeadline, fallbackCompatibilityDate } from "../apphost";
 import type { FileSource } from "../builder";
 import { bundledStream } from "../builder/bundling";
-import { fnv1a } from "../checker/isolated";
 import type { TestBundle, TestBundleResult } from "../builder/tests";
+import { esbuildWasm, fnv1a, platformWorker } from "../platform-worker";
 import type { TestFileReport } from "../shared/test-report";
 import type { TestBundler } from "./bundler";
 import { sourceMapModule, testsModule, vitestGlobal } from "./names";
@@ -33,13 +33,7 @@ let typesId = "";
 export const vitestTypesId = (): string => (typesId ||= fnv1a(packedTypes));
 
 const testerModule = "tester.js";
-const bundlerModule = "bundler.js";
-const bundlerCompatibilityDate = "2026-10-01";
-// One bundler, reused, so esbuild starts once per isolate, as the Checker
-// does. The ID follows the bundler's code, which records esbuild's module's
-// hash (see scripts/pack-tester.mjs), so a deploy that changes either gets a
-// new isolate.
-const bundlerId = `test-bundler-${fnv1a(testBundlerWorker + bundlerCompatibilityDate)}`;
+const bundler = platformWorker("test-bundler", testBundlerWorker, esbuildWasm);
 // The caller holds the Workspace's lock while the tests bundle, so a bundler
 // that never answers mustn't hold it for good.
 const bundleTimeoutMs = 60_000;
@@ -58,19 +52,7 @@ export async function bundleTestsInDynamicWorker(
   timeoutMs = bundleTimeoutMs,
 ): Promise<TestBundleResult> {
   try {
-    const worker = loader.get(bundlerId, async () => ({
-      compatibilityDate: bundlerCompatibilityDate,
-      mainModule: bundlerModule,
-      modules: {
-        [bundlerModule]: testBundlerWorker,
-        // The copy of esbuild's module that Builds use. Imported only when
-        // needed, as worker-bundler does, because an isolate compiles a wasm
-        // module it imports as it starts.
-        "esbuild.wasm": { wasm: (await import("../../node_modules/@cloudflare/worker-bundler/dist/esbuild.wasm")).default },
-      },
-      globalOutbound: null,
-    }));
-    const bundled: Promise<TestBundleResult> = worker.getEntrypoint<TestBundler>("TestBundler").bundle(bundledStream(files), testFiles, { vitest: vitestModule });
+    const bundled: Promise<TestBundleResult> = bundler.load(loader).getEntrypoint<TestBundler>("TestBundler").bundle(bundledStream(files), testFiles, { vitest: vitestModule });
     const result = await beforeDeadline(bundled, Date.now() + timeoutMs);
     if (!result) throw new Error(`it took more than ${timeoutMs / 1000} seconds.`);
     return result;

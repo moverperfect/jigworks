@@ -7,17 +7,12 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { snapshotFrom } from "./bundling";
 import { build, type MadeBuild } from "./index";
-import { takeWasmMemory, trackWasm } from "./wasm-memory";
-
-trackWasm(() => "esbuild");
+import { wasmMemory } from "./wasm-memory";
 
 export class Builder extends WorkerEntrypoint {
   /** Builds the files the stream carries. The host has already hashed them all, type declarations included. */
   async build(files: ReadableStream<Uint8Array>, hash: string): Promise<MadeBuild> {
-    const started = Date.now();
-    const snapshot = await snapshotFrom(files);
-    const receivingMs = Date.now() - started;
-    return { result: await build(snapshot, hash), wasmMemoryBytes: takeWasmMemory(), receivingMs };
+    return { result: await build(await snapshotFrom(files), hash), wasmMemoryBytes: wasmMemory() };
   }
 }
 

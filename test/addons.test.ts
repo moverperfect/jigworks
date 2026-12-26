@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { TestReport } from "../src/shared/test-report";
-import type { Addon } from "../src/templates";
+import { listAddons, type Addon } from "../src/templates";
 import { describeAddons } from "../src/agent";
 import type { Workspace } from "../src/workspace";
 import { summaryReply } from "./fixtures/fake-anthropic";
@@ -335,9 +335,8 @@ describe("calling an AI model", () => {
 });
 
 describe("showing changes as they happen", () => {
-  it("is listed with when it fits", async () => {
-    const { addons } = await (await call("/api/addons")).json<{ addons: unknown[] }>();
-    expect(addons).toContainEqual(expect.objectContaining({ id: "live", fits: expect.stringContaining("other people's changes without being reloaded") }));
+  it("is listed with when it fits", () => {
+    expect(listAddons()).toContainEqual(expect.objectContaining({ id: "live", fits: expect.stringContaining("other people's changes without being reloaded") }));
   });
 
   it("joined to the default Template's app with its edits, passes its tests, and a change one request makes reaches another reader's next ask in the Preview", async () => {

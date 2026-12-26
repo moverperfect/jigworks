@@ -2,8 +2,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { BuildReport } from "../src/shared/build-report";
-import type { CheckReport } from "../src/workspace";
 import { templateHono } from "./fixtures/template-packages";
+import type { CheckReport } from "../src/shared/check-report";
 import { build, call, create, save, waitFor } from "./helpers/api";
 
 // Builds, through the platform's API. The Builder runs in a Dynamic Worker

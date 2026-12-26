@@ -54,6 +54,13 @@ export function failuresOf(file: TestFileReport): { test: TestCase | null; failu
   ];
 }
 
+/** How many of the files' tests ended in each state. */
+export function countTests(files: TestFileReport[]): TestCounts {
+  const counts: TestCounts = { passed: 0, failed: 0, skipped: 0, todo: 0 };
+  for (const file of files) for (const test of file.tests) counts[test.state] += 1;
+  return counts;
+}
+
 /** How many failures a report has: failed tests, errors outside tests, and bundling errors. */
 export const testFailures = (report: TestReport): number =>
   report.counts.failed + report.bundleErrors.length + report.files.reduce((total, file) => total + file.errors.length, 0);

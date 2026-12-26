@@ -119,11 +119,8 @@ export function pack(templateSources: Record<string, TemplateSource>, addonSourc
     }
     addons[id] = { name, description, fits, needs, packages, secrets, edits, notes: `${addonHeading(id, name)}\n\n${notes}`, files };
   }
-  for (const [id, { needs }] of Object.entries(addons)) {
-    for (const need of needs) if (!addons[need]) throw new Error(`The ${id} add-on needs the add-on ${need}, but there's no addons/${need}.`);
-  }
 
-  // Every add-on's, so one no Template names can't need itself either.
+  // Every add-on's, so one no Template names can't need itself or a missing one either.
   withNeeds(addons, Object.keys(addons), "addons/");
   // add_addon adds an add-on with those it needs, so together they may write
   // each file only once and ask for only one version of each Package.

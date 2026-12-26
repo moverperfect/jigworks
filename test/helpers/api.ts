@@ -1,8 +1,8 @@
 import { exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import type { RunnableBuild } from "../../src/apphost";
-import type { WorkspaceRecord } from "../../src/developer";
 import type { BuildReport } from "../../src/shared/build-report";
+import type { WorkspaceRecord } from "../../src/shared/workspace";
 import { accessToken, testAccess } from "./access";
 
 // The platform as a browser sees it: requests to /api with an Access token
