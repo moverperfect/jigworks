@@ -167,6 +167,30 @@ describe("asking for changes", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith(["Ada"]);
   });
 
+  it("tells the page the status of each answer that isn't OK, such as a 401 once a session ends, and keeps asking", async () => {
+    fakePage();
+    const route = fakeRoute(["Ada"]);
+    const onChange = vi.fn();
+    const onError = vi.fn();
+    poll("/organiser/api/signups", onChange, { onError });
+    // A 200, then a 304.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(route.times).toHaveLength(2);
+    expect(onError).not.toHaveBeenCalled();
+
+    route.fetch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(new Response("Sign in first", { status: 401 }));
+    await vi.advanceTimersByTimeAsync(7_500);
+    // Out of reach has no status to tell.
+    expect(onError).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(11_250);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(401);
+
+    route.data = ["Ada", "Grace"];
+    await vi.advanceTimersByTimeAsync(16_875);
+    expect(onChange).toHaveBeenLastCalledWith(["Ada", "Grace"]);
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
   it("passes on an answer only when it changed, from a route without an ETag too", async () => {
     fakePage();
     const route = fakeRoute(["Ada"], { etags: false });

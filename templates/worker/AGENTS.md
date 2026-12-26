@@ -46,5 +46,6 @@ This Workspace runs only inside the platform. There is no local machine and noth
   - One that set or deleted its alarm before it threw isn't retried. So a repeating task sets the next alarm last, after anything that can throw. On its last try, when `info.retryCount` is 6, it catches a failure, logs it and sets the next anyway, so a failure that won't pass doesn't end the task.
   - The Preview's alarms ring by themselves, as the Deployment's do, each with its own data and the code it has when the alarm rings. Each ring, and each failure, is in the Preview's logs, which `preview_logs` reads.
   - Tests don't get Durable Objects, so keep what `alarm()` does in a function that takes what it needs, such as the time now, test that, and call it from `alarm()`.
+- **WebSockets:** one can't be passed to a Durable Object: forwarding the upgrade to an instance fails with `DataCloneError`. So for a page that shows what other people change, such as a live chat, add the live add-on with the `add_addon` tool, in an app with a front end: the page asks a route every few seconds instead.
 - **Outbound requests:** `fetch` to any external URL works.
 - **Secrets:** each secret the Developer sets appears in `env` under its name, for example `c.env.API_KEY`, in the Preview and the Deployment. Never log a secret or send it anywhere but the service it's for.

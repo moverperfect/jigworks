@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sendEmail } from "./email";
+import { sendEmail, sender } from "./email";
 
 const env = { RESEND_API_KEY: "re_test_key" };
 const email = { to: "owner@example.com", subject: "Ada signed up", text: "Ada is coming on Sunday." };
@@ -77,6 +77,43 @@ describe("sending an email", () => {
     expect(await sendEmail(env, email)).toEqual({ ok: false, error: "The email wasn't sent: Resend answered 429 Too Many Requests: Too many requests." });
     resendAnswers(Response.json({ statusCode: 500, name: "application_error", message: "Something went wrong." }, { status: 500 }));
     expect(await sendEmail(env, email)).toEqual({ ok: false, error: "The email wasn't sent: Resend answered 500 Internal Server Error: Something went wrong." });
+  });
+
+  it("sends an email's idempotency key, so Resend takes it once however often it's sent", async () => {
+    const resend = resendAnswers(Response.json({ id: "email-1" }));
+    await sendEmail(env, { ...email, idempotencyKey: "signup-1" });
+    const init = resend.mock.calls[0]![1];
+    expect(init?.headers).toMatchObject({ "Idempotency-Key": "signup-1" });
+    expect(JSON.parse(init?.body as string)).toEqual({ from: sender, ...email });
+  });
+
+  it("tells a key Resend is still working on, which can be tried again, from one it took with other words", async () => {
+    const conflict = (name: string, message: string) => resendAnswers(Response.json({ statusCode: 409, name, message }, { status: 409, statusText: "Conflict" }));
+    conflict("concurrent_idempotent_requests", "There is another request in progress.");
+    expect(await sendEmail(env, { ...email, idempotencyKey: "signup-1" })).toEqual({
+      ok: false,
+      error: "The email wasn't sent: Resend answered 409 Conflict: There is another request in progress.",
+    });
+    conflict("invalid_idempotent_request", "The request body was modified.");
+    expect(await sendEmail(env, { ...email, idempotencyKey: "signup-1" })).toEqual({
+      ok: false,
+      error: "Resend already took an email with this idempotency key and other words, so this one wasn't sent.",
+    });
+  });
+
+  it("counts an email Resend took as sent, even when the rest of its answer is lost", async () => {
+    resendAnswers(new Response('{"id":"ema'));
+    expect(await sendEmail(env, email)).toEqual({ ok: true, id: "" });
+  });
+
+  it("stops waiting for Resend after 10 seconds", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort(new Error("Timed out")));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      init?.signal?.throwIfAborted();
+      return Response.json({ id: "late" });
+    });
+    expect(await sendEmail(env, email)).toEqual({ ok: false, error: "The email wasn't sent: Resend couldn't be reached (Timed out)." });
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(10_000);
   });
 
   it("sends nothing before the key is set", async () => {

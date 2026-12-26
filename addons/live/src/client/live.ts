@@ -4,6 +4,11 @@ export interface PollOptions {
   every?: number;
   /** The longest it waits once nothing has changed for a while: 30 seconds unless given. */
   slowest?: number;
+  /**
+   * Called with the status of each answer that isn't OK, such as 401 once the
+   * organiser's session has ended. `poll` goes on asking unless it's stopped.
+   */
+  onError?: (status: number) => void;
 }
 
 /** How much longer `poll` waits after each answer that hasn't changed. */
@@ -17,13 +22,13 @@ const slowing = 1.5;
  * It waits longer after each answer that hasn't changed, up to `slowest`, and
  * goes back to `every` after one that has. While the page is hidden it doesn't
  * ask, and when it's shown again it asks at once, in place of any ask still
- * waiting for its answer. An answer that isn't OK, or none at all, counts as
- * unchanged.
+ * waiting for its answer. An answer that isn't OK, which `onError` hears of,
+ * or none at all, counts as unchanged.
  *
  * Returns a function that stops it, so it starts in one line in React:
  * `useEffect(() => poll("/api/signups", setSignups), []);`
  */
-export function poll<T>(url: string, onChange: (data: T) => void, { every = 5_000, slowest = 30_000 }: PollOptions = {}): () => void {
+export function poll<T>(url: string, onChange: (data: T) => void, { every = 5_000, slowest = 30_000, onError }: PollOptions = {}): () => void {
   let etag: string | null = null;
   let lastBody: string | null = null;
   let wait = every;
@@ -37,10 +42,12 @@ export function poll<T>(url: string, onChange: (data: T) => void, { every = 5_00
     inFlight?.abort();
     const thisAsk = (inFlight = new AbortController());
     let answer: { body: string; etag: string | null } | null = null;
+    let failed: number | null = null;
     try {
       // The route's ETag (Hono's etag()) lets it answer 304, without its body, when nothing has changed.
       const response = await fetch(url, { cache: "no-store", headers: etag ? { "If-None-Match": etag } : {}, signal: thisAsk.signal });
       if (response.status === 200) answer = { body: await response.text(), etag: response.headers.get("ETag") };
+      else if (!response.ok && response.status !== 304) failed = response.status;
     } catch {
       // Out of reach, or aborted: asked again later, as if unchanged.
     }
@@ -57,8 +64,9 @@ export function poll<T>(url: string, onChange: (data: T) => void, { every = 5_00
     }
     wait = changed ? every : Math.min(Math.round(wait * slowing), slowest);
     timer = setTimeout(ask, wait);
-    // After the next ask is set, so an error in onChange doesn't stop the asking.
+    // After the next ask is set, so an error in onChange or onError doesn't stop the asking.
     if (changed) onChange(changed.data);
+    if (failed !== null) onError?.(failed);
   };
 
   const shownOrHidden = () => {

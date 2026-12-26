@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { sendEmail, type Sent } from "./email";
+import { sendEmail, type Email, type Sent } from "./email";
 import { Records, type Stored } from "./store";
 
 /** A reminder to add: who it goes to, what it's about and says, and when it's due. */
@@ -18,14 +18,18 @@ export interface Reminder {
   at: number;
 }
 
-/** A reminder as kept: whether it was sent, the tries that failed, and why it never will be, if so. */
-export type KeptReminder = Stored<Reminder & { sent: boolean; tries: number; error: string | null }>;
+/** A reminder as kept: whether it was sent, and when, the tries that failed, why it never will be, if so, and the key those tries share. */
+export type KeptReminder = Stored<Reminder & { sent: boolean; sentAt?: number; tries: number; error: string | null; key?: string }>;
 
 const collection = "reminders";
 /** How many times the platform retries a failing `alarm()` before it drops it, and so how many more tries a reminder gets. */
 const retries = 6;
 /** The most reminders one ring sends, well within the 50 requests an app's call may make. */
 export const sentPerRing = 40;
+/** How long a sent reminder is kept, so that adding it again doesn't send it twice: 90 days. */
+const sentKeptFor = 90 * 86_400_000;
+/** How late a ring must be before the platform has given up on it, rather than being about to ring: 5 minutes. */
+const wellOverdue = 5 * 60_000;
 
 /**
  * The reminders, kept in `records`, and sending those due. `Reminders` keeps
@@ -49,7 +53,8 @@ export class ReminderList {
     if (typeof about !== "string") throw new Error("A reminder needs what it's about, as about, such as the run's ID.");
     if (typeof at !== "number" || !Number.isFinite(at)) throw new Error(`A reminder's time, at, must be an instant in milliseconds, such as instantAt gives, not ${String(at)}.`);
     to = to.trim();
-    const afresh = { sent: false, tries: 0, error: null };
+    // With a key of its own, as Resend may count an email it refused as one it has had.
+    const afresh = { sent: false, sentAt: undefined, tries: 0, error: null, key: crypto.randomUUID() };
     const same = this.find(to, about);
     if (!same) return this.records.add(collection, { to, about, subject, text, at, ...afresh }) as unknown as KeptReminder;
     const again = same.at !== at || same.error !== null;
@@ -84,16 +89,24 @@ export class ReminderList {
    * refused, which it would again, keeps its error and isn't tried again.
    * `retryCount` is the `alarm()`'s: on its last try it doesn't throw, as the
    * platform would drop the alarm, and the next alarm takes those left.
+   * Afterwards, removes those sent more than 90 days ago.
    */
-  async sendDue(now: number, send: (reminder: KeptReminder) => Promise<Sent>, retryCount = 0): Promise<string | null> {
+  async sendDue(now: number, send: (email: Email) => Promise<Sent>, retryCount = 0): Promise<string | null> {
     const failed: string[] = [];
     for (const queued of this.due(now).slice(0, sentPerRing)) {
       // As it is now: one removed, moved on or sent while an earlier one was sending is skipped.
       const reminder = this.records.get(collection, queued.id) as unknown as KeptReminder | null;
       if (!reminder || reminder.sent || reminder.error !== null || reminder.at > now) continue;
-      const sent = await send(reminder);
-      if (sent.ok) {
-        this.mark(reminder, { sent: true });
+      // One kept before keys were has none.
+      const { id, to, subject, text, at, key = `${id}/${at}` } = reminder;
+      // The same key on every try, so Resend sends it once even if its answer to an earlier try was lost.
+      const email = { to, subject, text, idempotencyKey: key };
+      const sent = await send(email);
+      // Resend took an earlier try, before the reminder's words changed.
+      const tookEarlier = !sent.ok && sent.error.startsWith("Resend already took");
+      if (tookEarlier) console.warn(`Reminder ${id} was sent with its earlier words. ${sent.error}`);
+      if (sent.ok || tookEarlier) {
+        this.mark(reminder, { sent: true, sentAt: now });
         continue;
       }
       console.error(`Reminder ${reminder.id} wasn't sent. ${sent.error}`);
@@ -101,7 +114,13 @@ export class ReminderList {
       // sendEmail's errors that start so may pass, such as Resend being out of reach.
       const mayPass = sent.error.startsWith("The email wasn't sent") && tries <= retries;
       // Not retried for one moved or removed meanwhile, which waits afresh.
-      if (this.mark(reminder, mayPass ? { tries } : { tries, error: sent.error }) && mayPass) failed.push(sent.error);
+      // Too many emails means Resend didn't take this one, so its words may change before the next try.
+      const again = sent.error.includes("answered 429") ? { tries, key: crypto.randomUUID() } : { tries };
+      if (this.mark(reminder, mayPass ? again : { tries, error: sent.error }) && mayPass) failed.push(sent.error);
+    }
+    for (const { id, sent, sentAt, at } of this.list()) {
+      // One without sentAt was sent before that was kept.
+      if (sent && (sentAt ?? at) < now - sentKeptFor) this.records.remove(collection, id);
     }
     if (failed.length === 0 || retryCount >= retries) return null;
     const which = failed.length === 1 ? "1 reminder wasn't sent, so it'll" : `${failed.length} reminders weren't sent, so they'll`;
@@ -147,7 +166,18 @@ export class Reminders extends DurableObject<Env> {
     return removed;
   }
 
-  list(): KeptReminder[] {
+  /**
+   * Every reminder, oldest first. Puts back an alarm that's missing, or that
+   * the platform has given up on, as when the app's code was broken for over an
+   * hour, which would leave every reminder waiting. One due about now is left
+   * alone, as the platform may be about to ring or retry.
+   */
+  async list(): Promise<KeptReminder[]> {
+    const set = await this.ctx.storage.getAlarm();
+    const next = this.kept.next();
+    const now = Date.now();
+    const lost = next !== null && ((set === null && next > now) || (set ?? next) < now - wellOverdue);
+    if (!this.ringing && lost) await this.ctx.storage.setAlarm(next);
     return this.kept.list();
   }
 
@@ -155,7 +185,7 @@ export class Reminders extends DurableObject<Env> {
     this.ringing = true;
     let failed: string | null;
     try {
-      failed = await this.kept.sendDue(Date.now(), (reminder) => sendEmail(this.env, reminder), info?.retryCount);
+      failed = await this.kept.sendDue(Date.now(), (email) => sendEmail(this.env, email), info?.retryCount);
     } finally {
       this.ringing = false;
     }

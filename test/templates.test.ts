@@ -177,6 +177,19 @@ describe("what the Agent is told about alarms (#147)", () => {
   });
 });
 
+describe("what the Agent is told about live updates", () => {
+  it.each(listTemplates().map(({ id }) => [id]))("the %s Template's notes say a WebSocket can't be passed to a Durable Object, and point to the live add-on", (id) => {
+    expect(getTemplate(id)!.files["AGENTS.md"]).toMatch(/\*\*WebSockets:\*\* one can't be passed to a Durable Object.+ add the live add-on with the `add_addon` tool/);
+  });
+
+  // poll skips a 401 unless it's told what to do with one.
+  it("the live and organiser add-ons' notes say to send the browser to sign in from poll's onError", () => {
+    const notes = (id: string) => addonWithNeeds(id)!.at(-1)!.notes;
+    expect(notes("live")).toMatch(/onError: \(status\) => \{ if \(status === 401\) location\.assign\("\/organiser\/sign-in\?next=/);
+    expect(notes("organiser")).toContain("`poll`'s `onError`");
+  });
+});
+
 describe("what the Agent is told about reminders (#148)", () => {
   it("the Agent's instructions list the reminders add-on with when it fits, point to it from alarms, and call an alarm a reminder", () => {
     expect(instructions).toMatch(/ {2}- reminders \(Reminders\): .+ Add it when the app has to email people at a set time/);
@@ -210,5 +223,9 @@ describe("what the Agent is told about reminders (#148)", () => {
     expect(notes).toContain("One reminder per person per thing");
     // A retry never sends one twice.
     expect(notes).toContain("so a retry sends only those not sent");
+    // What stops reminders, what starts them again, and how long they're kept.
+    expect(notes).toContain("isn't sent by itself once the limit resets");
+    expect(notes).toContain("the next `add`, `remove` or `list` starts them again");
+    expect(notes).toContain("90 days after they were sent");
   });
 });
