@@ -452,6 +452,28 @@ const alarmWorkspace = async (name: string) => {
 };
 
 const appHostOf = async (id: string) => env.APP_HOSTS.getByName(await env.WORKSPACES.getByName(id).appLabel());
+type AppHostStub = Awaited<ReturnType<typeof appHostOf>>;
+
+/** An hour ahead, so an alarm rings only when the test makes it due, however slow the machine. */
+const hour = 3_600_000;
+
+/** Makes the app host's rows due, in the order they were set, as if the instances' alarms' time had come. */
+const rowsDue = (host: AppHostStub) =>
+  runInDurableObject(host, (_instance, state) => {
+    state.storage.sql.exec("UPDATE alarms SET at = version");
+  });
+
+/** Makes the alarms of the Preview's instances `names` due, and wakes the app host for them. */
+const ringNow = async (id: string, host: AppHostStub, names = ["a"]) => {
+  for (const name of names) await inPreview(id, `/due?name=${name}`);
+  await rowsDue(host);
+  return runDurableObjectAlarm(host);
+};
+
+/** Holds off the app host's own alarm, so it wakes only when the test wakes it. */
+const holdOff = (host: AppHostStub) => runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + hour));
+
+const hostAlarm = (host: AppHostStub) => runInDurableObject(host, (_instance, state) => state.storage.getAlarm());
 
 /** Waits until a Pinger has rung `times` times, reading it with `read`. */
 const ringsOf = (read: () => Promise<string>, times = 1) =>
@@ -489,8 +511,6 @@ describe("an app's alarms (ADR 0021)", () => {
     await publish(workspace.id, hash);
     expect(JSON.parse(await inDeployment(url, "/state?name=b"))).toEqual({ rings: [], alarm: null });
     expect((await ringsOf(() => inPreview(workspace.id, "/state?name=b"))).rings).toEqual([rang("v2")]);
-    await inDeployment(url, "/set?name=c&ms=100");
-    await ringsOf(() => inDeployment(url, "/state?name=c"));
     expect(JSON.parse(await inDeployment(url, "/state?name=b"))).toEqual({ rings: [], alarm: null });
   });
 
@@ -498,17 +518,14 @@ describe("an app's alarms (ADR 0021)", () => {
     const workspace = await alarmWorkspace("Alarms New Code");
     const first = await publish(workspace.id, null);
     const host = await appHostOf(workspace.id);
-    const setAt = Date.now();
-    await inPreview(workspace.id, "/set?ms=1000");
-    await inDeployment(first.url, "/set?ms=1000");
-    // Held off, so the alarms can't ring before the new code is in.
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
+    await inPreview(workspace.id, `/set?ms=${hour}`);
+    await inDeployment(first.url, `/set?ms=${hour}`);
 
     await save(workspace.id, "src/index.ts", alarmApp("v2"));
     expect(await build(workspace.id)).toMatchObject({ ok: true });
     await publish(workspace.id, first.hash);
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, setAt + 1_100 - Date.now())));
-    expect(await runDurableObjectAlarm(host)).toBe(true);
+    await inDeployment(first.url, "/due");
+    expect(await ringNow(workspace.id, host)).toBe(true);
 
     expect(JSON.parse(await inPreview(workspace.id, "/state"))).toEqual({ rings: [rang("v2")], alarm: null });
     expect(JSON.parse(await inDeployment(first.url, "/state"))).toEqual({ rings: [rang("v2")], alarm: null });
@@ -517,10 +534,12 @@ describe("an app's alarms (ADR 0021)", () => {
   it("reads the time while pending and null during alarm() and once rung, and keeps the next alarm that alarm() sets", async () => {
     const workspace = await alarmWorkspace("Alarms Next");
     const before = Date.now();
-    const at = JSON.parse(await inPreview(workspace.id, "/set?ms=200&repeat=1")) as number;
-    expect(at).toBeGreaterThanOrEqual(before + 200);
+    const at = JSON.parse(await inPreview(workspace.id, `/set?ms=${hour}&repeat=1`)) as number;
+    expect(at).toBeGreaterThanOrEqual(before + hour);
     expect(JSON.parse(await inPreview(workspace.id, "/state"))).toEqual({ rings: [], alarm: at });
 
+    // The next, set by alarm(), rings by itself.
+    expect(await ringNow(workspace.id, await appHostOf(workspace.id))).toBe(true);
     const state = await ringsOf(() => inPreview(workspace.id, "/state"), 2);
     expect(state).toEqual({ rings: [rang("v1"), rang("v1")], alarm: null });
   });
@@ -528,23 +547,20 @@ describe("an app's alarms (ADR 0021)", () => {
   it("wakes next for the alarm that alarm() sets, not again at once", async () => {
     const workspace = await alarmWorkspace("Alarms Wake Once");
     const host = await appHostOf(workspace.id);
-    const setAt = Date.now();
-    await inPreview(workspace.id, "/set?ms=1000&repeat=1&every=60000");
-    // Held off, so only the pool's helper runs it.
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, setAt + 1_100 - Date.now())));
-    expect(await runDurableObjectAlarm(host)).toBe(true);
-    expect(await runInDurableObject(host, (_instance, state) => state.storage.getAlarm())).toBeGreaterThan(Date.now() + 30_000);
+    await inPreview(workspace.id, `/set?ms=${hour}&repeat=1&every=60000`);
+    expect(await ringNow(workspace.id, host)).toBe(true);
+    expect(await hostAlarm(host)).toBeGreaterThan(Date.now() + 30_000);
     expect(JSON.parse(await inPreview(workspace.id, "/state"))).toEqual({ rings: [rang("v1")], alarm: expect.any(Number) });
   });
 
   it("doesn't ring after deleteAlarm(), or a call that failed after setAlarm()", async () => {
     const workspace = await alarmWorkspace("Alarms Cancelled");
-    await inPreview(workspace.id, "/set?name=deleted&ms=100");
+    await inPreview(workspace.id, `/set?name=deleted&ms=${hour}`);
     await inPreview(workspace.id, "/delete?name=deleted");
-    expect(JSON.parse(await inPreview(workspace.id, "/fail?name=failed&ms=100"))).toBe("Error: failed after setAlarm");
-    // Due after the others, so once it has rung, they've had their chance.
-    await inPreview(workspace.id, "/set?name=kept&ms=400");
+    expect(JSON.parse(await inPreview(workspace.id, `/fail?name=failed&ms=${hour}`))).toBe("Error: failed after setAlarm");
+    // The app host wakes all three, and the first two find no alarm of their own to ring.
+    await inPreview(workspace.id, `/set?name=kept&ms=${hour}`);
+    await ringNow(workspace.id, await appHostOf(workspace.id), ["deleted", "failed", "kept"]);
     expect((await ringsOf(() => inPreview(workspace.id, "/state?name=kept"))).rings).toEqual([rang("v1")]);
     for (const name of ["deleted", "failed"]) {
       expect(JSON.parse(await inPreview(workspace.id, `/state?name=${name}`))).toEqual({ rings: [], alarm: null });
@@ -553,20 +569,23 @@ describe("an app's alarms (ADR 0021)", () => {
 
   it("keeps an earlier alarm when a later one's call fails", async () => {
     const workspace = await alarmWorkspace("Alarms Kept");
-    await inPreview(workspace.id, "/set?ms=300");
-    expect(JSON.parse(await inPreview(workspace.id, "/fail?ms=3600000"))).toBe("Error: failed after setAlarm");
-    expect((await ringsOf(() => inPreview(workspace.id, "/state"))).rings).toEqual([rang("v1")]);
+    const host = await appHostOf(workspace.id);
+    const at = JSON.parse(await inPreview(workspace.id, `/set?ms=${hour}`)) as number;
+    expect(JSON.parse(await inPreview(workspace.id, `/fail?ms=${24 * hour}`))).toBe("Error: failed after setAlarm");
+    expect(JSON.parse(await inPreview(workspace.id, "/state"))).toEqual({ rings: [], alarm: at });
+    // The app host still wakes it then, not at the later time.
+    expect(await runInDurableObject(host, (_instance, state) => state.storage.sql.exec("SELECT at FROM alarms").toArray())).toEqual([{ at }]);
+    expect(await hostAlarm(host)).toBe(at);
   });
 
   it("keeps a due alarm that hasn't rung yet when a later one's call fails", async () => {
     const workspace = await alarmWorkspace("Alarms Kept Due");
     const host = await appHostOf(workspace.id);
-    const setAt = Date.now();
-    await inPreview(workspace.id, "/set?ms=1000");
-    // Held off, so the alarm is due before the app host wakes it.
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, setAt + 1_100 - Date.now())));
-    expect(JSON.parse(await inPreview(workspace.id, "/fail?ms=86400000"))).toBe("Error: failed after setAlarm");
+    await inPreview(workspace.id, `/set?ms=${hour}`);
+    // Due, before the app host wakes it.
+    await inPreview(workspace.id, "/due");
+    await rowsDue(host);
+    expect(JSON.parse(await inPreview(workspace.id, `/fail?ms=${24 * hour}`))).toBe("Error: failed after setAlarm");
     // The app host's alarm is set for the due alarm again, so it may ring by itself first.
     await runDurableObjectAlarm(host);
     expect(await ringsOf(() => inPreview(workspace.id, "/state"))).toEqual({ rings: [rang("v1")], alarm: null });
@@ -595,14 +614,13 @@ describe("an app's alarms (ADR 0021)", () => {
   it("wakes an instance again that couldn't answer, until it can", async () => {
     const workspace = await alarmWorkspace("Alarms Unanswered");
     const host = await appHostOf(workspace.id);
-    const setAt = Date.now();
-    await inPreview(workspace.id, "/set?ms=1000");
-    // Held off, so the alarm rings only once the code is broken.
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
+    await inPreview(workspace.id, `/set?ms=${hour}`);
     await save(workspace.id, "src/index.ts", alarmApp("v2", { broken: true }));
     expect(await build(workspace.id)).toMatchObject({ ok: true });
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, setAt + 1_100 - Date.now())));
+    await rowsDue(host);
     expect(await runDurableObjectAlarm(host)).toBe(true);
+    // Held off, so the wakes that follow don't ring the new code before the test does.
+    await holdOff(host);
     const logs = await env.WORKSPACES.getByName(workspace.id).previewLogs();
     expect(logs).toContainEqual(
       expect.objectContaining({ level: "exception", message: "The alarm of PINGER couldn't ring: Error: the instance broke. It will be woken again in 1 second." }),
@@ -610,11 +628,7 @@ describe("an app's alarms (ADR 0021)", () => {
 
     await save(workspace.id, "src/index.ts", alarmApp("v3"));
     expect(await build(workspace.id)).toMatchObject({ ok: true });
-    // A minute on.
-    await runInDurableObject(host, (_instance, state) => {
-      state.storage.sql.exec("UPDATE alarms SET at = at - 60000");
-    });
-    expect(await runDurableObjectAlarm(host)).toBe(true);
+    expect(await ringNow(workspace.id, host)).toBe(true);
     expect(JSON.parse(await inPreview(workspace.id, "/state"))).toEqual({ rings: [rang("v3")], alarm: null });
   });
 
@@ -640,19 +654,12 @@ describe("an app's alarms (ADR 0021)", () => {
   it("retries a failing alarm() with isRetry and backoff, then drops it after 6 retries, saying so in the slot's logs", async () => {
     const workspace = await alarmWorkspace("Alarms Retried");
     const host = await appHostOf(workspace.id);
-    const holdOff = () => runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await inPreview(workspace.id, "/set?ms=0&fail");
-    await holdOff();
+    await inPreview(workspace.id, `/set?ms=${hour}&fail`);
     for (let retryCount = 0; retryCount <= 6; retryCount++) {
-      // Its time has come: the instance's own alarm and the app host's row.
-      await inPreview(workspace.id, "/due");
-      await runInDurableObject(host, (_instance, state) => {
-        state.storage.sql.exec("UPDATE alarms SET at = 0");
-      });
       const before = Date.now();
-      expect(await runDurableObjectAlarm(host)).toBe(true);
+      expect(await ringNow(workspace.id, host)).toBe(true);
       const after = Date.now();
-      await holdOff();
+      await holdOff(host);
       const { rings, alarm } = JSON.parse(await inPreview(workspace.id, "/state")) as PingerState;
       expect(rings).toEqual(Array.from({ length: retryCount + 1 }, (_, count) => rang("v1", count)));
       if (retryCount === 6) expect(alarm).toBeNull();
@@ -674,28 +681,24 @@ describe("an app's alarms (ADR 0021)", () => {
     ]);
     // Dropped, so nothing wakes it again.
     expect(await runDurableObjectAlarm(host)).toBe(true);
-    expect(await runInDurableObject(host, (_instance, state) => state.storage.getAlarm())).toBeNull();
+    expect(await hostAlarm(host)).toBeNull();
   });
 
   it("retries an alarm() that throws a value that can't be shown as text", async () => {
     const workspace = await alarmWorkspace("Alarms Odd Throw");
-    await inPreview(workspace.id, "/set?ms=0&fail=odd");
-    const logs = await waitFor(
-      () => env.WORKSPACES.getByName(workspace.id).previewLogs(),
-      (lines) => lines.some(({ level }) => level === "exception"),
-    );
+    await inPreview(workspace.id, `/set?ms=${hour}&fail=odd`);
+    expect(await ringNow(workspace.id, await appHostOf(workspace.id))).toBe(true);
+    const logs = await env.WORKSPACES.getByName(workspace.id).previewLogs();
     expect(logs.find(({ level }) => level === "exception")?.message).toBe("The alarm of PINGER threw a value that can't be shown as text. Retry 1 of 6 in 1 second.");
   });
 
   it("doesn't retry an alarm() that throws after setting the next, or deleting its alarm", async () => {
     const workspace = await alarmWorkspace("Alarms Not Retried");
-    await inPreview(workspace.id, "/set?name=next&ms=0&fail&repeat=1&every=3600000");
-    await inPreview(workspace.id, "/set?name=removed&ms=0&fail&remove");
-    await inPreview(workspace.id, "/set?name=unawaited&ms=0&fail&later");
-    const logs = await waitFor(
-      () => env.WORKSPACES.getByName(workspace.id).previewLogs(),
-      (lines) => lines.filter(({ level }) => level === "exception").length === 3,
-    );
+    await inPreview(workspace.id, `/set?name=next&ms=${hour}&fail&repeat=1&every=${hour}`);
+    await inPreview(workspace.id, `/set?name=removed&ms=${hour}&fail&remove`);
+    await inPreview(workspace.id, `/set?name=unawaited&ms=${hour}&fail&later`);
+    expect(await ringNow(workspace.id, await appHostOf(workspace.id), ["next", "removed", "unawaited"])).toBe(true);
+    const logs = await env.WORKSPACES.getByName(workspace.id).previewLogs();
     expect(logs.filter(({ level }) => level === "exception").map(({ message }) => message)).toEqual([
       "The alarm of PINGER threw Error: the alarm broke. It isn't retried, as alarm() set or deleted its alarm.",
       "The alarm of PINGER threw Error: the alarm broke. It isn't retried, as alarm() set or deleted its alarm.",
@@ -732,11 +735,9 @@ describe("an app's alarms (ADR 0021)", () => {
   it("rings an alarm again, as a retry, when its app host stops mid-ring", async () => {
     const workspace = await alarmWorkspace("Alarms Host Stopped");
     const host = await appHostOf(workspace.id);
-    const at = JSON.parse(await inPreview(workspace.id, "/set?ms=0&slow=20000")) as number;
-    // Held off, so the pool's helper runs the wake, and the stop ends it there.
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + 100 - Date.now())));
-    const wake = runDurableObjectAlarm(host).catch(() => "stopped");
+    await inPreview(workspace.id, `/set?ms=${hour}&slow=20000`);
+    // The pool's helper runs the wake, and the stop ends it there.
+    const wake = ringNow(workspace.id, host).catch(() => "stopped");
     await ringsOf(() => inPreview(workspace.id, "/state"));
     await runInDurableObject(host, (_instance, state) => state.abort("stopped mid-ring")).catch(() => {});
     expect(await wake).toBe("stopped");
@@ -760,17 +761,16 @@ describe("an app's alarms (ADR 0021)", () => {
     const logged = vi.spyOn(console, "log");
     try {
       for (let wake = 0; wake <= 6; wake++) {
-        await runInDurableObject(host, (_instance, state) => {
-          state.storage.sql.exec("UPDATE alarms SET at = 0");
-        });
+        await rowsDue(host);
         expect(await runDurableObjectAlarm(host)).toBe(true);
-        // Held off, so only the pool's helper runs it.
-        if (wake < 6) await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
+        if (wake < 6) await holdOff(host);
       }
       const records = logged.mock.calls
         .map(([line]) => String(line))
         .filter((line) => line.includes('"event":"alarm"'))
-        .map((line) => JSON.parse(line) as { outcome: string; retryCount: number | null });
+        .map((line) => JSON.parse(line) as { workspace: string; outcome: string; retryCount: number | null })
+        // Earlier tests' failing alarms are still being retried.
+        .filter((record) => record.workspace === workspace.id);
       expect(records.map(({ outcome, retryCount }) => [outcome, retryCount])).toEqual([
         ...[0, 1, 2, 3, 4, 5].map((count) => ["unanswered", count]),
         ["dropped", 6],
@@ -786,27 +786,21 @@ describe("an app's alarms (ADR 0021)", () => {
     expect(await runInDurableObject(host, (_instance, state) => state.storage.getAlarm())).toBeNull();
   });
 
-  it("doesn't let a failing alarm() hold up other instances' alarms or the clean-up of retired secrets", async () => {
+  it("doesn't let a failing alarm() hold up other instances' alarms", async () => {
     const workspace = await alarmWorkspace("Alarms Failing Alongside");
     const host = await appHostOf(workspace.id);
-    const setSecret = (value: string) => call(`/api/workspaces/${workspace.id}/secrets/API_KEY`, { method: "PUT", body: { value } });
-    expect((await setSecret("the-old-value")).status).toBe(204);
-    expect((await setSecret("the-new-value")).status).toBe(204);
-    await runInDurableObject(host, (_instance, state) => {
-      state.storage.sql.exec("UPDATE retired_secrets SET retired_at = retired_at - 3600001");
-    });
-    await inPreview(workspace.id, "/set?name=failing&ms=0&fail");
-    await inPreview(workspace.id, "/set?name=other&ms=0");
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await new Promise((resolve) => setTimeout(resolve, 1_100));
-    expect(await runDurableObjectAlarm(host)).toBe(true);
+    await inPreview(workspace.id, `/set?name=failing&ms=${hour}&fail`);
+    await inPreview(workspace.id, `/set?name=other&ms=${hour}`);
+    expect(await ringNow(workspace.id, host, ["failing", "other"])).toBe(true);
+    const next = await hostAlarm(host);
+    // Held off, so the retry doesn't ring before it's read.
+    await holdOff(host);
 
     expect(JSON.parse(await inPreview(workspace.id, "/state?name=other"))).toEqual({ rings: [rang("v1")], alarm: null });
     const failing = JSON.parse(await inPreview(workspace.id, "/state?name=failing")) as PingerState;
     expect(failing).toEqual({ rings: [rang("v1")], alarm: expect.any(Number) });
-    expect(await runInDurableObject(host, (_instance, state) => state.storage.sql.exec("SELECT * FROM retired_secrets").toArray())).toEqual([]);
     // The app host wakes next for the retry, a second on.
-    expect(await runInDurableObject(host, (_instance, state) => state.storage.getAlarm())).toBeLessThanOrEqual(failing.alarm!);
+    expect(next).toBeLessThanOrEqual(failing.alarm!);
   });
 
   it("logs each ring in the slot's logs and the platform's, with its outcome, retry count and duration, but not the instance's name", async () => {
@@ -864,13 +858,12 @@ describe("an app's alarms (ADR 0021)", () => {
   it("wakes for the earliest of its alarms and its retired secrets, and does both", async () => {
     const workspace = await alarmWorkspace("Alarms Secrets");
     const host = await appHostOf(workspace.id);
-    const hostAlarm = () => runInDurableObject(host, (_instance, state) => state.storage.getAlarm());
     await inPreview(workspace.id, "/set?name=later&ms=7200000");
     const setSecret = (value: string) => call(`/api/workspaces/${workspace.id}/secrets/API_KEY`, { method: "PUT", body: { value } });
     expect((await setSecret("the-old-value")).status).toBe(204);
     expect((await setSecret("the-new-value")).status).toBe(204);
     // A replaced secret is forgotten in an hour, before the alarm two hours away.
-    expect(await hostAlarm()).toBeLessThanOrEqual(Date.now() + 3_600_000);
+    expect(await hostAlarm(host)).toBeLessThanOrEqual(Date.now() + 3_600_000);
 
     // An hour on, with an alarm due too: one wake rings it and forgets the value.
     await runInDurableObject(host, (_instance, state) => {
@@ -879,7 +872,7 @@ describe("an app's alarms (ADR 0021)", () => {
     await inPreview(workspace.id, "/set?name=soon&ms=100");
     expect((await ringsOf(() => inPreview(workspace.id, "/state?name=soon"))).rings).toEqual([rang("v1")]);
     expect(await runInDurableObject(host, (_instance, state) => state.storage.sql.exec("SELECT * FROM retired_secrets").toArray())).toEqual([]);
-    expect(await hostAlarm()).toBeGreaterThan(Date.now() + 3_600_000);
+    expect(await hostAlarm(host)).toBeGreaterThan(Date.now() + 3_600_000);
   });
 
   // The tests' limits are in vitest.config.ts: an interval of a second, 8
@@ -891,7 +884,6 @@ describe("an app's alarms (ADR 0021)", () => {
     const after = Date.now();
     expect(at).toBeGreaterThanOrEqual(before + 1_000);
     expect(at).toBeLessThanOrEqual(after + 1_000);
-    expect(JSON.parse(await inPreview(workspace.id, "/state"))).toEqual({ rings: [], alarm: at });
     expect(await ringsOf(() => inPreview(workspace.id, "/state"))).toEqual({ rings: [rang("v1")], alarm: null });
   });
 
@@ -922,24 +914,30 @@ describe("an app's alarms (ADR 0021)", () => {
 
   it("holds an instance that writes its alarm itself to the interval too", async () => {
     const workspace = await alarmWorkspace("Alarms Written Past");
-    await inPreview(workspace.id, "/set?ms=0&cheat");
-    await new Promise((resolve) => setTimeout(resolve, 3_500));
-    // At 1, 2 and 3 seconds, not as often as the app host can wake it.
-    const { rings } = JSON.parse(await inPreview(workspace.id, "/state")) as PingerState;
-    expect(rings.length).toBeGreaterThanOrEqual(2);
-    expect(rings.length).toBeLessThanOrEqual(4);
+    const host = await appHostOf(workspace.id);
+    await inPreview(workspace.id, `/set?ms=${hour}&cheat`);
+    const before = Date.now();
+    expect(await ringNow(workspace.id, host)).toBe(true);
+    const after = Date.now();
+    const next = await hostAlarm(host);
+    await holdOff(host);
+    // The alarm it wrote is due at once, but it rang once, and the app host wakes it next a second on.
+    expect((JSON.parse(await inPreview(workspace.id, "/state")) as PingerState).rings).toEqual([rang("v1")]);
+    expect(next).toBeGreaterThanOrEqual(before + 1_000);
+    expect(next).toBeLessThanOrEqual(after + 1_000);
   });
 
-  it("rings due alarms a few at a time, so one slow alarm() doesn't hold up the rest past its deadline", async () => {
+  // These four mostly wait on the 5-second deadline, each on a Workspace of its
+  // own, so they wait together. vitest runs neighbouring concurrent tests as a group.
+  it.concurrent("rings due alarms a few at a time, so one slow alarm() doesn't hold up the rest past its deadline", async () => {
     const workspace = await alarmWorkspace("Alarms Backlog");
     const host = await appHostOf(workspace.id);
     // Due first, and slower than the deadline.
-    await inPreview(workspace.id, "/set?name=stuck&ms=3000&slow=20000");
+    await inPreview(workspace.id, `/set?name=stuck&ms=${hour}&slow=20000`);
     const names = ["1", "2", "3", "4", "5", "6", "7"];
-    const due = await Promise.all(names.map(async (name) => JSON.parse(await inPreview(workspace.id, `/set?name=${name}&ms=3000&slow=1000`)) as number));
-    // Held off, so only the pool's helper runs it, once all are due.
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.max(...due) + 100 - Date.now())));
+    await Promise.all(names.map((name) => inPreview(workspace.id, `/set?name=${name}&ms=${hour}&slow=1000`)));
+    for (const name of ["stuck", ...names]) await inPreview(workspace.id, `/due?name=${name}`);
+    await rowsDue(host);
 
     const started = Date.now();
     expect(await runDurableObjectAlarm(host)).toBe(true);
@@ -950,14 +948,11 @@ describe("an app's alarms (ADR 0021)", () => {
     expect(logs).toContainEqual(expect.objectContaining({ level: "exception", message: "The alarm of PINGER didn't finish within 5 seconds." }));
   });
 
-  it("waits on for a ring past its deadline, without ringing it again, and logs how it ended", async () => {
+  it.concurrent("waits on for a ring past its deadline, without ringing it again, and logs how it ended", async () => {
     const workspace = await alarmWorkspace("Alarms Late");
     const host = await appHostOf(workspace.id);
-    const at = JSON.parse(await inPreview(workspace.id, "/set?ms=0&slow=8000&fail")) as number;
-    // Held off, so only the pool's helper runs it.
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + 100 - Date.now())));
-    expect(await runDurableObjectAlarm(host)).toBe(true);
+    await inPreview(workspace.id, `/set?ms=${hour}&slow=8000&fail`);
+    expect(await ringNow(workspace.id, host)).toBe(true);
     // A minute on, while alarm() still runs.
     await runInDurableObject(host, (_instance, state) => {
       state.storage.sql.exec("UPDATE alarms SET at = at - 60000");
@@ -974,14 +969,12 @@ describe("an app's alarms (ADR 0021)", () => {
     expect(JSON.parse(await inPreview(workspace.id, "/state"))).toEqual({ rings: [rang("v1")], alarm: expect.any(Number) });
   });
 
-  it("doesn't ring an instance again while its alarm() runs on past the deadline, even once it has set the next", async () => {
+  it.concurrent("doesn't ring an instance again while its alarm() runs on past the deadline, even once it has set the next", async () => {
     const workspace = await alarmWorkspace("Alarms Overlap");
     const host = await appHostOf(workspace.id);
-    const at = JSON.parse(await inPreview(workspace.id, "/set?ms=0&repeat=1&every=0&slow=9000")) as number;
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + 100 - Date.now())));
+    await inPreview(workspace.id, `/set?ms=${hour}&repeat=1&every=0&slow=9000`);
     const started = Date.now();
-    expect(await runDurableObjectAlarm(host)).toBe(true);
+    expect(await ringNow(workspace.id, host)).toBe(true);
     // The next alarm, a second after the first rang, is due while the first still runs.
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, started + 7_500 - Date.now())));
     expect((JSON.parse(await inPreview(workspace.id, "/state")) as PingerState).rings).toHaveLength(1);
@@ -989,13 +982,13 @@ describe("an app's alarms (ADR 0021)", () => {
     expect((await ringsOf(() => inPreview(workspace.id, "/state"), 2)).rings).toHaveLength(2);
   });
 
-  it("starts no ring once a wake has run for the deadline, and wakes again for the rest", async () => {
+  it.concurrent("starts no ring once a wake has run for the deadline, and wakes again for the rest", async () => {
     const workspace = await alarmWorkspace("Alarms Long Wake");
     const host = await appHostOf(workspace.id);
     const names = ["1", "2", "3", "4", "5", "6", "7", "8"];
-    const due = await Promise.all(names.map(async (name) => JSON.parse(await inPreview(workspace.id, `/set?name=${name}&ms=3000&slow=12000`)) as number));
-    await runInDurableObject(host, (_instance, state) => state.storage.setAlarm(Date.now() + 3_600_000));
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.max(...due) + 100 - Date.now())));
+    await Promise.all(names.map((name) => inPreview(workspace.id, `/set?name=${name}&ms=${hour}&slow=12000`)));
+    for (const name of names) await inPreview(workspace.id, `/due?name=${name}`);
+    await rowsDue(host);
 
     const started = Date.now();
     expect(await runDurableObjectAlarm(host)).toBe(true);

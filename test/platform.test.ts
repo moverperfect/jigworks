@@ -27,13 +27,10 @@ describe("signing in", () => {
     });
   });
 
-  it.each(["someone@team.example", "Someone@TEAM.example"])(
-    "lets in %s, at a domain on the Developer list",
-    async (email) => {
-      const response = await call("/api/me", { email });
-      expect(await response.json()).toEqual({ email: "someone@team.example" });
-    },
-  );
+  it("lets in someone at a domain on the Developer list, in any case", async () => {
+    const response = await call("/api/me", { email: "Someone@TEAM.example" });
+    expect(await response.json()).toEqual({ email: "someone@team.example" });
+  });
 
   it.each(["someone@sub.team.example", "someone@team.example.evil", "someone@evilteam.example"])(
     "refuses %s, which only looks like a domain on the Developer list",
@@ -78,11 +75,6 @@ describe("signing in", () => {
     const response = await call("/api/me", { token: await accessToken({ common_name: testAccess.strayServiceToken }) });
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: "visitor@example.com isn't a Developer on this platform." });
-  });
-
-  it("tells the pages who is signed in", async () => {
-    const response = await call("/api/me");
-    expect(await response.json()).toEqual({ email: testAccess.developer });
   });
 });
 

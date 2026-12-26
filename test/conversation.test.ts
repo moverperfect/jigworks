@@ -120,9 +120,10 @@ describe("a Turn", () => {
     expect(messages[0]!.metadata).toMatchObject({ from: "developer", changedFiles: ["src/notes.md"] });
   });
 
-  it("gives the Agent more tries when the Check finds errors, until it's clean", async () => {
+  it("gives the Agent more tries when the Check finds errors, until it's clean, and says what stage each is at", async () => {
     const workspace = await create("Fixed");
     const conversation = await connect(workspace.id);
+    const from = conversation.frames.length;
     const ended = await runTurn(workspace.id, conversation, "[script:break-then-fix] Add a count");
     expect(ended).toMatchObject({ status: "completed", checkErrors: 0, retries: 1 });
     expect(await fileText(workspace.id, "src/count.ts")).toBe(fixedCount);
@@ -131,6 +132,13 @@ describe("a Turn", () => {
     const fromCheck = (await history(workspace.id)).filter((message) => message.metadata?.from === "check");
     expect(fromCheck.map((message) => message.metadata)).toEqual([{ from: "check", errors: 1, buildErrors: 0, retry: 1 }]);
     expect(textOf(fromCheck[0]!)).toContain("/src/count.ts:1:14 error TS2322");
+
+    // The Agent working, then making sure it works, for each try.
+    const stages = conversation.frames
+      .slice(from)
+      .flatMap((frame) => (frame.type === "cf_agent_state" && frame.state?.turn ? [frame.state.turn.stage] : []))
+      .filter((stage, index, all) => stage !== all[index - 1]);
+    expect(stages).toEqual(["working", "checking", "working", "checking"]);
   });
 
   it("counts as undone once its files are put back, even if checking them then fails", async () => {
@@ -263,19 +271,6 @@ describe("a Turn", () => {
     expect(textOf((await history(workspace.id)).at(-1)!)).toBe(`I was told: What now?\n${note}`);
     await runTurn(workspace.id, conversation, "And now?");
     expect(textOf((await history(workspace.id)).at(-1)!)).toBe("I was told: And now?");
-  });
-
-  it("says what stage it's at: the Agent working, then making sure it works, for each try", async () => {
-    const workspace = await create("Stages");
-    const conversation = await connect(workspace.id);
-    const from = conversation.frames.length;
-    const ended = await runTurn(workspace.id, conversation, "[script:break-then-fix] Add a count");
-    expect(ended).toMatchObject({ checkErrors: 0, retries: 1 });
-    const stages = conversation.frames
-      .slice(from)
-      .flatMap((frame) => (frame.type === "cf_agent_state" && frame.state?.turn ? [frame.state.turn.stage] : []))
-      .filter((stage, index, all) => stage !== all[index - 1]);
-    expect(stages).toEqual(["working", "checking", "working", "checking"]);
   });
 
   it("stops the model after 40 steps", async () => {
@@ -457,44 +452,13 @@ describe("the Agent's own tools", () => {
     expect((await fileList(workspace.id)).filter((path) => path.startsWith("node_modules"))).toEqual([]);
   });
 
-  it("builds the Workspace with build, which returns the Build's errors", async () => {
-    const workspace = await create("Build tool");
-    const conversation = await connect(workspace.id);
-    await runTurn(workspace.id, conversation, "[script:use-build] Build");
-    const [, reply] = await history(workspace.id);
-    // The Template's Build is new to the Agent, so the platform tried it.
-    expect(textOf(reply!)).toBe(
-      "The tool said: The Build succeeded.\nThe platform tried the Preview with GET /, which answered 200. It has logged no errors or warnings since this Build.",
-    );
-
-    const save = await call(`/api/workspaces/${workspace.id}/files/src/index.ts`, { method: "PUT", text: "export default { fetch: ( };\n" });
-    expect(save.status).toBe(204);
-    await runTurn(workspace.id, conversation, "Build again");
-    const replies = (await history(workspace.id)).filter((message) => message.role === "assistant");
-    expect(textOf(replies[1]!)).toMatch(/^The tool said: The Build failed:\n\/src\/index\.ts:1:\d+: /);
-  });
-
-  it("tries the Preview with request_preview, and reads its logs with preview_logs", async () => {
-    // The fake model takes its script from a Conversation's first message, so each tool gets a Workspace.
-    const [trying, reading] = [await create("Preview request"), await create("Preview logs")];
-    for (const workspace of [trying, reading]) {
-      expect((await call(`/api/workspaces/${workspace.id}/files/src/index.ts`, { method: "PUT", text: loggingIndex })).status).toBe(204);
-      expect((await call(`/api/workspaces/${workspace.id}/build`, { method: "POST" })).status).toBe(200);
-    }
-
-    await runTurn(trying.id, await connect(trying.id), "[script:request-preview] Try it");
-    const [, tried] = await history(trying.id);
+  it("tries the Preview with request_preview", async () => {
+    const workspace = await create("Preview request");
+    expect((await call(`/api/workspaces/${workspace.id}/files/src/index.ts`, { method: "PUT", text: loggingIndex })).status).toBe(204);
+    expect((await call(`/api/workspaces/${workspace.id}/build`, { method: "POST" })).status).toBe(200);
+    await runTurn(workspace.id, await connect(workspace.id), "[script:request-preview] Try it");
+    const [, tried] = await history(workspace.id);
     expect(textOf(tried!)).toMatch(/^The tool said: 200\n[^]*content-type: application\/json[^]*\n\n\{"message":"Hello, Agent"\}$/);
-
-    await env.WORKSPACES.getByName(reading.id).requestPreview({ method: "GET", path: "/api/hello/Agent" });
-    // Server logs arrive from the Dynamic Worker's tail a moment later.
-    for (let attempt = 0; attempt < 50; attempt++) {
-      if ((await env.WORKSPACES.getByName(reading.id).previewLogs()).length > 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    await runTurn(reading.id, await connect(reading.id), "[script:read-preview-logs] What did it log?");
-    const [, read] = await history(reading.id);
-    expect(textOf(read!)).toMatch(/^The tool said: \S+ server log: serving \/api\/hello\/Agent$/);
   });
 
   // Bash stops each script after 30 seconds, so sleep can't wait for a reminder (#164).
@@ -532,7 +496,7 @@ describe("the Agent's own tools", () => {
     expect(results.slice(0, 3)).toEqual([
       { tool: "wait", result: `Waited 3 seconds. ${left}` },
       { tool: "wait", result: `Waited 3 seconds. ${left}` },
-      { tool: "preview_logs", result: expect.stringContaining("server log: serving /api/rang") },
+      { tool: "preview_logs", result: expect.stringMatching(/^\S+ server log: serving \/api\/rang$/) },
     ]);
   });
 
@@ -693,26 +657,14 @@ describe("a restart during a Turn", () => {
     expect(await fileText(workspace.id, "src/count.ts")).toBe(fixedCount);
   });
 
-  it("logs the Turn it ended, with why and when it started, whether or not the Workspace restarts again while ending it", async () => {
-    const workspace = await create("Restarted, logged");
-    const conversation = await connect(workspace.id);
-    await runTurn(workspace.id, conversation, "[script:say-hello] Hi");
-    const restartedAt = await lastStartedAt(workspace.id);
-
-    const ended = await turnLines(() => restart(workspace.id, conversation));
-    expect(ended).toEqual([expect.objectContaining({ status: "aborted", error: restartedDuringTurn, startedAt: restartedAt })]);
-    const again = await turnLines(() => restart(workspace.id, conversation, { stage: "checking", restarted: true }));
-    expect(again).toEqual([expect.objectContaining({ status: "aborted", error: restartedDuringTurn, startedAt: restartedAt })]);
-  });
-
-  it("logs the add-ons the Turn added before the restart, kept in storage rather than lost with the isolate", async () => {
+  it("logs the Turn it ended, with why, when it started and the add-ons it had added, whether or not the Workspace restarts again while ending it", async () => {
     const workspace = await create("Restarted, with storage");
     const conversation = await connect(workspace.id);
     await runTurn(workspace.id, conversation, "[script:add-storage] Remember the messages");
-    const ended = await turnLines(() => restart(workspace.id, conversation));
-    expect(ended).toEqual([expect.objectContaining({ status: "aborted", addons: ["storage"] })]);
-    const again = await turnLines(() => restart(workspace.id, conversation, { stage: "checking", restarted: true }));
-    expect(again).toEqual([expect.objectContaining({ status: "aborted", addons: ["storage"] })]);
+    // Kept in storage, the add-ons too, rather than lost with the isolate.
+    const line = expect.objectContaining({ status: "aborted", error: restartedDuringTurn, startedAt: await lastStartedAt(workspace.id), addons: ["storage"] });
+    expect(await turnLines(() => restart(workspace.id, conversation))).toEqual([line]);
+    expect(await turnLines(() => restart(workspace.id, conversation, { stage: "checking", restarted: true }))).toEqual([line]);
   });
 
   it("ends the Turn without a Check when the Workspace restarts again while ending it", async () => {

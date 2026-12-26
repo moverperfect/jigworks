@@ -16,9 +16,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  # Two runners, each with half the test files: the tests are nearly all of
+  # CI's time, and vitest runs only two workers on each.
+  tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # Both halves finish, even if one fails.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # pnpm's version comes from `packageManager` in package.json.
@@ -30,11 +37,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm generate
       - run: pnpm typecheck
+        if: matrix.shard == 1
       # The client's build runs its typecheck first.
       - run: pnpm --filter client build
-      # Usually 3 to 4 minutes. A hang fails in 10, rather than at the job's 20.
-      - run: pnpm test
+        if: matrix.shard == 1
+      # Usually 2 to 3 minutes. A hang fails in 10, rather than at the job's 20.
+      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/2
         timeout-minutes: 10
+
+  # The one check main's ruleset requires. It runs even when the tests fail,
+  # because GitHub counts a skipped check as passed.
+  check:
+    if: always()
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.tests.result }}" = success
 
   # Every merge to main deploys, once the checks pass. Only this job can read
   # the deploy token: it lives in the production environment, which only main

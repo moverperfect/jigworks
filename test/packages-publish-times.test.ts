@@ -91,20 +91,11 @@ const realistic = JSON.stringify({
 // Quotes, backslashes, `\u` escapes, braces, brackets, multi-byte characters
 // and decoy `time` keys all come before the real one.
 const tricky = String.raw`{"_id":"time","name":"time","description":"Café ☕ 🌱 say \"time\":{\"1.0.0\":\"x\"} and C:\\","keywords":["time","{","[","}}]]"],"versions":{"1.0.0":{"name":"time","time":{"1.0.0":"1999-01-01T00:00:00.000Z"},"description":"\u0022time\u0022: { \\\" } \\\\"},"1.1.0":{"time":"not this one","x":[{"time":{}}]}},"time":{"created":"2020-01-01T00:00:00.000Z","1.0.0":"2020-01-02T00:00:00.000Z","1.1.0":"2020-01-03T00:00:00.000Z","note":"Crème brûlée 🍮 \"}\" \\"},"readme":"time"}`;
-const trickyTimes = {
-  created: "2020-01-01T00:00:00.000Z",
-  "1.0.0": "2020-01-02T00:00:00.000Z",
-  "1.1.0": "2020-01-03T00:00:00.000Z",
-  note: 'Crème brûlée 🍮 "}" \\',
-};
+const trickyTimes = (JSON.parse(tricky) as { time: Record<string, string> }).time;
 
 describe("readPublishTimes", () => {
   it("reads the release times of a realistic document", async () => {
     expect(await read(cut(realistic))).toEqual(realisticTimes);
-  });
-
-  it("agrees with JSON.parse on the tricky document", () => {
-    expect(JSON.parse(tricky).time).toEqual(trickyTimes);
   });
 
   it("reads the same times wherever the document is cut in two", async () => {
