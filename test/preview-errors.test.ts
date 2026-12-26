@@ -5,7 +5,7 @@ import { describePreviewTry } from "../src/agent";
 import type { MessageMetadata } from "../src/shared/conversation";
 import { buildableIndex } from "./fixtures/agent-scripts";
 import { call, create } from "./helpers/api";
-import { connect, history, runTurn, textOf, turnLines } from "./helpers/conversation";
+import { connect, history, runTurn, textOf, turnLines, whileLogging } from "./helpers/conversation";
 
 // The Agent sees the Preview's errors and warnings after each Build that
 // changes it (#45): the platform tries it with GET /, waits for its logs, and
@@ -13,21 +13,26 @@ import { connect, history, runTurn, textOf, turnLines } from "./helpers/conversa
 
 const fileText = async (id: string, path: string) => (await call(`/api/workspaces/${id}/files/${path}`)).text();
 
-/** Runs a Turn and returns its log line with the Agent's last reply. */
-const turn = async (id: string, message: string) => {
+/** Runs a Turn and returns its log line with the Agent's last reply. `logs` is what the Preview logs when it's tried. */
+const turn = async (id: string, message: string, logs?: string) => {
   const conversation = await connect(id);
-  const [line] = await turnLines(() => runTurn(id, conversation, message));
+  const run = () => runTurn(id, conversation, message);
+  const [line] = await turnLines(() => (logs === undefined ? run() : whileLogging(id, logs, run)));
   conversation.close();
   const messages = await history(id);
   return { line: line!, messages, reply: textOf(messages.findLast((message) => message.role === "assistant")!) };
 };
+
+// What the scripts' throwing app and their warning one log on GET /.
+const thrown = "The list is missing";
+const warned = "No greeting set";
 
 const fromPlatform = (messages: UIMessage<MessageMetadata>[]) => messages.filter((message) => message.metadata?.from === "check");
 
 describe("the build tool", () => {
   it("adds what the new Preview answered GET / with, and the error it logged", async () => {
     const workspace = await create("Throws");
-    const { line, reply, messages } = await turn(workspace.id, "[script:build-throwing] Show the list");
+    const { line, reply, messages } = await turn(workspace.id, "[script:build-throwing] Show the list", thrown);
     expect(reply).toContain("The Build succeeded.\nThe platform tried the Preview with GET /, which answered 500. Since this Build, it has logged 1 error:\n");
     expect(reply).toMatch(/\S+ server error: .*The list is missing/);
     // The Agent saw them, so the Turn's own Build, the same one, doesn't tell it again.
@@ -37,7 +42,7 @@ describe("the build tool", () => {
 
   it("adds a warning the new Preview logged", async () => {
     const workspace = await create("Warns");
-    const { line, reply } = await turn(workspace.id, "[script:build-warning] Say hi");
+    const { line, reply } = await turn(workspace.id, "[script:build-warning] Say hi", warned);
     expect(reply).toContain("which answered 200. Since this Build, it has logged 1 warning:\n");
     expect(reply).toMatch(/\S+ server warn: No greeting set, so saying hi/);
     expect(line).toMatchObject({ retries: 0, previewWarnings: 1, previewErrors: 0 });
@@ -54,7 +59,7 @@ describe("the build tool", () => {
 describe("the end of a Turn", () => {
   it("tells the Agent what the new Preview logged, as a retry, and it fixes it", async () => {
     const workspace = await create("Fixes it");
-    const { line, reply, messages } = await turn(workspace.id, "[script:throw-then-fix] Show the list");
+    const { line, reply, messages } = await turn(workspace.id, "[script:throw-then-fix] Show the list", thrown);
     expect(reply).toBe("Fixed it.");
     expect(await fileText(workspace.id, "src/index.ts")).toBe(buildableIndex);
     const told = fromPlatform(messages);
@@ -68,7 +73,7 @@ describe("the end of a Turn", () => {
 
   it("tells the Agent alongside the Check's errors, which the retry is counted for", async () => {
     const workspace = await create("Both");
-    const { line, reply, messages } = await turn(workspace.id, "[script:break-and-throw-then-fix] Count the list");
+    const { line, reply, messages } = await turn(workspace.id, "[script:break-and-throw-then-fix] Count the list", thrown);
     expect(reply).toBe("Fixed both.");
     expect(textOf(fromPlatform(messages)[0]!)).toMatch(
       /^After your Turn, the Check found 1 error and the Preview logged 1 error when the platform tried it\. Fix the errors, and any of the Preview's that need it\. This is retry 1 of 3\./,
@@ -78,7 +83,7 @@ describe("the end of a Turn", () => {
 
   it("doesn't send the Agent round again for a warning it leaves", async () => {
     const workspace = await create("Leaves it");
-    const { line, reply, messages } = await turn(workspace.id, "[script:warn-and-leave] Say hi");
+    const { line, reply, messages } = await turn(workspace.id, "[script:warn-and-leave] Say hi", warned);
     expect(reply).toBe("The warning is harmless.");
     expect(fromPlatform(messages)).toHaveLength(1);
     expect(line).toMatchObject({ status: "completed", retries: 1, previewTries: 1, previewWarnings: 1, previewRetries: 1 });
@@ -98,7 +103,7 @@ describe("a Turn that ends with a question", () => {
     const asked = await turn(workspace.id, "[script:warn-and-ask] Greet people");
     expect(asked.line).toMatchObject({ asked: "question", retries: 0, previewTries: 0 });
 
-    const answered = await turn(workspace.id, "Hi");
+    const answered = await turn(workspace.id, "Hi", warned);
     expect(answered.reply).toBe("The warning is harmless.");
     expect(answered.line).toMatchObject({ retries: 1, previewTries: 1, previewWarnings: 1, previewRetries: 1 });
   });

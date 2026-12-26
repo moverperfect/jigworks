@@ -1,9 +1,9 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import type { UIMessage } from "ai";
 import { expect, vi } from "vitest";
 import type { ConversationState, LastTurn, MessageMetadata } from "../../src/shared/conversation";
 import { accessToken, testAccess } from "./access";
-import { call } from "./api";
+import { call, waitFor } from "./api";
 
 // The Conversation as the Workspace page sees it: a socket that's sent every
 // frame of every Turn, and the HTTP calls that start Turns.
@@ -134,6 +134,30 @@ export async function turnLines(act: () => Promise<unknown>): Promise<Record<str
       .filter((line) => line?.event === "turn");
   } finally {
     logged.mockRestore();
+  }
+}
+
+/**
+ * Runs `act`, in which the Workspace's Preview logs `line`. When the platform
+ * waits for the Preview's logs, its wait lasts until the line has arrived: a
+ * slow machine can take longer to deliver it than the tests' half a second
+ * (PREVIEW_LOGS_WAIT_MS). Only that wait is made longer, so if the platform
+ * doesn't wait, it still reads the logs too soon.
+ */
+export async function whileLogging<T>(id: string, line: string, act: () => Promise<T>): Promise<T> {
+  const wait = scheduler.wait.bind(scheduler);
+  const waits = vi.spyOn(scheduler, "wait").mockImplementation(async (ms, options) => {
+    await wait(ms, options);
+    if (ms !== env.PREVIEW_LOGS_WAIT_MS) return;
+    await waitFor(
+      async () => env.WORKSPACES.getByName(id).previewLogs(),
+      (logs) => logs.some(({ message }) => message.includes(line)),
+    );
+  });
+  try {
+    return await act();
+  } finally {
+    waits.mockRestore();
   }
 }
 
