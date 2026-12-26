@@ -90,6 +90,13 @@ p {
   margin: 0;
 }
 
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* Headings are wide Archivo: the width axis, not another family, sets them apart. */
 h1,
 h2,
@@ -223,7 +230,8 @@ main {
   opacity: 0.88;
 }
 
-.button:disabled {
+.button:disabled,
+.suggestion:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
@@ -252,9 +260,6 @@ main {
   display: grid;
   gap: 0.35rem;
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 
 label {
@@ -471,12 +476,6 @@ main.workspace-main {
 
 .menu.more > .preview-address {
   padding: 0.4rem 0.75rem;
-}
-
-.menu-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .menu-item {
@@ -712,14 +711,6 @@ h2.code-view-heading {
   opacity: 0.85;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .preview-view::before,
-  .start-composer::before,
-  .jig-label {
-    transition: none;
-  }
-}
-
 /* Before there's an app to show: what's happening, as the sheet's title. */
 .app-instead {
   padding: 2rem 1.75rem;
@@ -801,11 +792,6 @@ h2.code-view-heading {
     border-left: 0;
   }
 
-  .workspace-tabs .workspace-tab {
-    flex: 1;
-    text-align: center;
-  }
-
   /* The code scrolls as one, so the editor keeps a usable height. */
   .code-layout {
     display: flex;
@@ -835,14 +821,6 @@ h2.code-view-heading {
 .pane-message {
   padding: 0.25rem 0.75rem;
   font-size: 0.9rem;
-}
-
-.tree,
-.tree ul,
-.problem-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .tree {
@@ -887,7 +865,6 @@ h2.code-view-heading {
   white-space: nowrap;
 }
 
-.tree-chevron,
 .chevron {
   flex: none;
   width: 1em;
@@ -957,9 +934,11 @@ h3.editor-path {
 }
 
 .workspace-tab {
+  flex: 1;
   padding: 0.6rem 0.6rem 0.45rem;
   font-size: 0.9375rem;
   font-weight: 600;
+  text-align: center;
   color: var(--muted);
   border-bottom: 3px solid transparent;
 }
@@ -1037,9 +1016,6 @@ input.preview-path:focus-visible {
 }
 
 .log-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
   font-family: var(--monospace);
   font-size: 0.8125rem;
 }
@@ -1059,13 +1035,6 @@ input.preview-path:focus-visible {
 
 .log-level.severity {
   min-width: 4.5rem;
-}
-
-.log-message {
-  flex: 1 1 18rem;
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .problems-header {
@@ -1091,7 +1060,8 @@ input.preview-path:focus-visible {
   font-weight: 600;
 }
 
-.problems-summary {
+.problems-summary,
+.problem-count {
   font-weight: normal;
   color: var(--muted);
 }
@@ -1128,11 +1098,6 @@ h4.problem-group-heading {
 .problem-group-name {
   font-family: var(--monospace);
   overflow-wrap: anywhere;
-}
-
-.problem-count {
-  font-weight: normal;
-  color: var(--muted);
 }
 
 .problem {
@@ -1176,7 +1141,8 @@ button.problem:hover {
   overflow-wrap: anywhere;
 }
 
-.problem-message {
+.problem-message,
+.log-message {
   flex: 1 1 18rem;
   min-width: 0;
   white-space: pre-wrap;
@@ -1200,13 +1166,7 @@ button.problem:hover {
   flex: 1 1 0;
   min-height: 0;
   overflow: auto;
-  margin: 0;
   padding: 1.25rem;
-  list-style: none;
-}
-
-.conversation-empty {
-  color: var(--muted);
 }
 
 .conversation-item {
@@ -1218,11 +1178,6 @@ button.problem:hover {
 /* No bubbles: a speaker line, then the text, with your messages set in from the Agent's. */
 .speaker {
   color: var(--muted);
-}
-
-.conversation-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .from-developer {
@@ -1250,9 +1205,6 @@ button.problem:hover {
 .step-list {
   display: grid;
   gap: 0.15rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .step {
@@ -1279,10 +1231,6 @@ button.problem:hover {
 .technical-details {
   margin-top: 0.3rem;
   color: var(--muted);
-}
-
-.technical-details summary {
-  cursor: pointer;
 }
 
 .technical-details > .tool-line {
@@ -1320,6 +1268,9 @@ button.problem:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .preview-view::before,
+  .start-composer::before,
+  .jig-label,
   .first-build-progress > span {
     transition: none;
   }
@@ -1335,10 +1286,6 @@ button.problem:hover {
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--muted);
-}
-
-.tool-line {
-  min-width: 0;
 }
 
 .tool-line code {
@@ -1358,7 +1305,7 @@ button.problem:hover {
 }
 
 .conversation-notice summary,
-.tool-line summary {
+.technical-details summary {
   cursor: pointer;
 }
 
@@ -1421,6 +1368,10 @@ button.problem:hover {
 
 .markdown ul ul {
   list-style-type: circle;
+}
+
+.markdown ol {
+  list-style-type: decimal;
 }
 
 .markdown .markdown-task {
@@ -1521,13 +1472,6 @@ button.problem:hover {
   display: grid;
   gap: 0.35rem;
   margin: 0 1.25rem 0.75rem;
-  padding: 0;
-  list-style: none;
-}
-
-.suggestion:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
 }
 
 /* Raw HTML, shown as it was typed. */
@@ -1568,16 +1512,13 @@ textarea.composer-input {
   border: 0;
 }
 
-/* Browsers without :has() keep the textarea's own ring. */
-@supports selector(:has(*)) {
-  .composer:has(.composer-input:focus-visible) {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-  }
+.composer:has(.composer-input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 
-  textarea.composer-input:focus-visible {
-    outline: none;
-  }
+textarea.composer-input:focus-visible {
+  outline: none;
 }
 
 .composer-actions {
@@ -1628,9 +1569,6 @@ h1.start-question {
 .start-list {
   display: grid;
   gap: 0.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .start-idea,
@@ -1684,9 +1622,6 @@ h1.start-question {
 .secret-list {
   display: grid;
   gap: 0.35rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .secret {

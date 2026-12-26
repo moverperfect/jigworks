@@ -271,7 +271,7 @@ function ProblemGroup({ heading, count, children }: { heading: string; count: nu
       <h4 className="problem-group-heading">
         <span className="problem-group-name">{heading}</span> <span className="problem-count">{count}</span>
       </h4>
-      <ul className="problem-list">{children}</ul>
+      <ul>{children}</ul>
     </section>
   );
 }

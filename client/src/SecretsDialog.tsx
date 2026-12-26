@@ -69,7 +69,7 @@ export function SecretsDialog({ id, onClose }: { id: string; onClose(): void }) 
             Secrets
           </h2>
           <p className="hint">
-            Your app reads each secret from <code>env</code> by its name, in the Preview and the Deployment. The Agent sees
+            Your app reads each secret from <code>env</code> by its name, both here and where it's live. The Agent sees
             only the names. A value is never shown again once saved. To replace one, add it again under its name.
           </p>
           {loaded.state.status === "failed" && <ErrorMessage error={loaded.state.error} retry={loaded.retry} inDialog />}
@@ -134,7 +134,7 @@ export function SecretsDialog({ id, onClose }: { id: string; onClose(): void }) 
           onClose={() => setRemoving(null)}
           onConfirm={() => void remove(removing)}
         >
-          Your app stops getting it in the Preview and the Deployment at once.
+          Your app stops getting it at once, both here and where it's live.
         </ConfirmDialog>
       )}
     </>

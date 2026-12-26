@@ -21,10 +21,6 @@
   },
   "include": [
     "src",
-    "vite.config.ts",
-    "../src/shared/workspace-name.ts",
-    "../src/shared/check-report.ts",
-    "../src/shared/build-report.ts",
-    "../src/shared/conversation.ts"
+    "vite.config.ts"
   ]
 }

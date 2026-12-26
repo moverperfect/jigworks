@@ -8,7 +8,7 @@ import { decodeNamedCharacterReference } from "decode-named-character-reference"
 /** Text, or an element for the page to make. */
 export type MarkdownNode = string | MarkdownElement;
 
-export interface MarkdownElement {
+interface MarkdownElement {
   tag:
     | "p"
     | "h3"
@@ -40,7 +40,7 @@ export interface MarkdownElement {
 }
 
 /** The only attributes an element can have. */
-export interface Attributes {
+interface Attributes {
   className?: string;
   href?: string;
   target?: "_blank";
