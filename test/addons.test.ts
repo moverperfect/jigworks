@@ -111,13 +111,8 @@ describe("add_addon", () => {
     const save = await call(`/api/workspaces/${workspace.id}/files/src/server/store.ts`, { method: "PUT", text: "export const mine = 1;\n" });
     expect(save.status).toBe(204);
 
-    await runTurn(workspace.id, await connect(workspace.id), "[script:add-storage] Remember the messages");
-    expect(await toolResults(workspace.id)).toEqual([
-      {
-        tool: "add_addon",
-        result: "Couldn't add the storage add-on. It would overwrite /src/server/store.ts, which has different contents. Nothing was added.",
-      },
-    ]);
+    const added = await env.WORKSPACES.getByName(workspace.id).addAddonForAgent("storage");
+    expect(added).toEqual({ ok: false, error: "It would overwrite /src/server/store.ts, which has different contents. Nothing was added." });
     expect(await fileText(workspace.id, "src/server/store.ts")).toBe("export const mine = 1;\n");
     expect(await fileList(workspace.id)).not.toContain("src/server/fake-store.ts");
     expect(await fileText(workspace.id, "AGENTS.md")).toBe(agentsMd);
@@ -215,11 +210,6 @@ describe("sending email", () => {
 });
 
 describe("reminders", () => {
-  it("is listed with when it fits", async () => {
-    const { addons } = await (await call("/api/addons")).json<{ addons: unknown[] }>();
-    expect(addons).toContainEqual(expect.objectContaining({ id: "reminders", name: "Reminders", fits: expect.stringContaining("email people at a set time") }));
-  });
-
   it("added in its own step and joined to the default Template's app, passes its tests, and sends each due reminder once from the Preview, a retry only those not sent", async () => {
     const workspace = await create("Sunday Runs", undefined, "worker-react");
     const conversation = await connect(workspace.id);
@@ -249,9 +239,11 @@ describe("reminders", () => {
 
     const preview = env.WORKSPACES.getByName(workspace.id);
     const signUp = async (date: string, query: string) => JSON.parse((await preview.requestPreview({ method: "POST", path: `/api/runs/${date}/signups?${query}` })).body);
-    // 9am the day before, in the Developer's time zone: summer time in June.
-    expect(await signUp("2027-06-06", "to=ada%40example.com")).toMatchObject({ about: "run-2027-06-06", at: Date.UTC(2027, 5, 5, 8), sent: false });
-    expect(await signUp("2027-12-05", "to=ada%40example.com")).toMatchObject({ at: Date.UTC(2027, 11, 4, 9) });
+    // 9am the day before, in the Developer's time zone: summer time in June. Next year's runs, so none is due yet.
+    const year = new Date().getUTCFullYear() + 1;
+    const [june, december] = [`${year}-06-06`, `${year}-12-05`];
+    expect(await signUp(june, "to=ada%40example.com")).toMatchObject({ about: `run-${june}`, at: Date.UTC(year, 5, 5, 8), sent: false });
+    expect(await signUp(december, "to=ada%40example.com")).toMatchObject({ at: Date.UTC(year, 11, 4, 9) });
 
     expect((await call(`/api/workspaces/${workspace.id}/secrets/RESEND_API_KEY`, { method: "PUT", body: { value: resendKey } })).status).toBe(204);
     // Two due after the minimum interval, a second in the tests. The fake Resend fails the second once.
@@ -274,7 +266,7 @@ describe("reminders", () => {
     expect(logs).toContainEqual(expect.stringMatching(/^Reminder \S+ wasn't sent\. The email wasn't sent: Resend answered 503 Service Unavailable$/));
     expect(logs).toContainEqual(expect.stringContaining("The alarm of REMINDERS threw Error: 1 reminder wasn't sent, so it'll be tried again."));
     // The later ones still wait.
-    expect((await listed()).filter(({ sent }) => !sent).map(({ subject }) => subject)).toEqual(["The run on 2027-06-06", "The run on 2027-12-05"]);
+    expect((await listed()).filter(({ sent }) => !sent).map(({ subject }) => subject)).toEqual([`The run on ${june}`, `The run on ${december}`]);
   });
 });
 

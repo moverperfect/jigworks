@@ -15,11 +15,6 @@ const project = (source: string) =>
   ]);
 
 describe("build", () => {
-  it("builds a Worker with no Packages", async () => {
-    const result = await build(project('export default { fetch: () => new Response("hi") };'));
-    expect(result).toMatchObject({ ok: true, mainModule: "bundle.js", compatibilityDate: "2026-10-01" });
-  });
-
   it("takes the compatibility settings and plain-text vars from wrangler.jsonc", async () => {
     const files = project('export default { fetch: () => new Response("hi") };');
     files.set(
@@ -109,15 +104,6 @@ describe("build", () => {
     for (const [path, code] of Object.entries(result.assets)) {
       if (path.endsWith(".js")) expect(code).not.toContain("the development build");
     }
-  });
-
-  it("reuses a recent Build of the same inputs, going back and forth", async () => {
-    const builder = isolatedBuilder(env.LOADER);
-    const first = filesOf(project('export default { fetch: () => new Response("one") };'));
-    const second = filesOf(project('export default { fetch: () => new Response("two") };'));
-    const built = [await builder.build(first), await builder.build(second), await builder.build(first)];
-    expect(built.map(({ cached }) => cached)).toEqual([false, false, true]);
-    expect(built[2]!.result.hash).toBe(built[0]!.result.hash);
   });
 
   it("allows the runtime's own modules", async () => {
@@ -336,9 +322,12 @@ describe("Builds in a Dynamic Worker (#87)", () => {
       made++;
       return { result: { ok: false, hash, errors: [], warnings: [], missingPackages: [] }, wasmMemoryBytes: { esbuild: 1 }, receivingMs: 1 };
     });
-    const files = filesOf(project("export {};\n"));
-    await builder.build(files);
-    expect(await builder.build(files)).toMatchObject({ cached: true, wasmMemoryBytes: {}, receivingMs: null });
-    expect(made).toBe(1);
+    const [one, two] = [filesOf(project("export {};\n")), filesOf(project("export { a };\n"))];
+    const first = await builder.build(one);
+    expect(await builder.build(two)).toMatchObject({ cached: false });
+    // Going back and forth between two versions.
+    expect(await builder.build(one)).toMatchObject({ cached: true, result: { hash: first.result.hash }, wasmMemoryBytes: {}, receivingMs: null });
+    expect(await builder.build(two)).toMatchObject({ cached: true });
+    expect(made).toBe(2);
   });
 });

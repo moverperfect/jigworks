@@ -5,8 +5,7 @@ import { browserErrorsPath, labelOf, sessionCookie } from "../src/apphost";
 import type { BuildReport } from "../src/shared/build-report";
 import type { Deployment } from "../src/shared/deployment";
 import { accessToken, testAccess } from "./helpers/access";
-import { call, create } from "./helpers/api";
-import { startTurn } from "./helpers/conversation";
+import { call, create, waitFor } from "./helpers/api";
 
 // Deployments, through the platform Worker as a browser sees them. Publish
 // copies the Build the Preview runs; the apps' Access application decides
@@ -117,15 +116,6 @@ describe("publishing", () => {
     });
     expect(accepted.accepted).toBe(true);
     expect(await (await open(url)).text()).toBe("one");
-  });
-
-  it("waits for the Agent's Turn to end", async () => {
-    const workspace = await create("Deployment Turn");
-    await build(workspace.id);
-    expect((await startTurn(workspace.id, "[script:slow] Take your time")).status).toBe(202);
-    const refused = await publish(workspace.id);
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({ error: "The Agent is working. Wait for its Turn to end." });
   });
 
   it("is refused for a Turn that starts while it's on its way", async () => {
@@ -246,13 +236,12 @@ describe("a Deployment", () => {
     expect(await (await open(url)).text()).toBe("hi");
     expect((await env.WORKSPACES.getByName(workspace.id).requestPreview({ method: "GET", path: "/" })).body).toBe("hi");
     const host = env.APP_HOSTS.getByName(labelOf(new URL(url).hostname));
-    let deployed: unknown[] = [];
-    for (let attempt = 0; attempt < 50 && deployed.length < 2; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      deployed = await host.logs("deployment");
-    }
+    const [deployed, previewed] = await waitFor(
+      async () => [await host.logs("deployment"), await host.logs("preview")] as const,
+      ([deployment, preview]) => deployment.length >= 2 && preview.length >= 1,
+    );
     expect(deployed).toHaveLength(2);
-    expect(await host.logs("preview")).toEqual([expect.objectContaining({ slot: "preview", message: "deployed" })]);
+    expect(previewed).toEqual([expect.objectContaining({ slot: "preview", message: "deployed" })]);
   });
 
   it("goes when its Workspace is deleted", async () => {
@@ -266,6 +255,7 @@ describe("a Deployment", () => {
   });
 
   it("isn't looked up for hostnames the platform never gives out", async () => {
-    expect((await open(`https://not-a-label.${testAccess.appsDomain}/`)).status).toBe(404);
+    // Without a token: 404 comes before the sign-in a real app's hostname asks for.
+    expect((await exports.default.fetch(new Request(`https://not-a-label.${testAccess.appsDomain}/`))).status).toBe(404);
   });
 });

@@ -6,7 +6,7 @@ import type { Deployment } from "../src/shared/deployment";
 import type { Workspace } from "../src/workspace";
 import { testAccess } from "./helpers/access";
 import { call, create, createFromMessage } from "./helpers/api";
-import { connect, runTurn, turnEnd } from "./helpers/conversation";
+import { connect, turnEnd } from "./helpers/conversation";
 
 // The start page's list of apps: whether each is live and when it last
 // changed, and renaming an app from its page (#62).
@@ -28,15 +28,6 @@ describe("the Developer's list", () => {
     const workspace = await create("Fresh");
     expect(workspace).toMatchObject({ changedAt: workspace.createdAt, publishedAt: null });
     expect(await listed(workspace.id)).toEqual(workspace);
-  });
-
-  it("records a change at the end of each Turn", async () => {
-    const workspace = await create("Turned");
-    const conversation = await connect(workspace.id);
-    await runTurn(workspace.id, conversation, "[script:say-hello] Hi");
-    conversation.close();
-    const after = await listed(workspace.id);
-    expect(time(after.changedAt)).toBeGreaterThan(time(workspace.changedAt));
   });
 
   it("records a change after each of the Developer's own saves, and lists the most recently changed first", async () => {

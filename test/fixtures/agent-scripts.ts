@@ -460,9 +460,7 @@ export const agentScripts: Record<string, Script> = {
   "add-package": echoTool("add_package", { name: "@fake/a" }),
   "add-missing-package": echoTool("add_package", { name: "@fake/missing" }),
   "use-check": echoTool("check", {}),
-  "use-build": echoTool("build", {}),
   "request-preview": echoTool("request_preview", { method: "get", path: "/api/hello/Agent" }),
-  "read-preview-logs": echoTool("preview_logs", {}),
   "list-secrets": echoTool("list_secrets", {}),
   "wait-a-second": echoTool("wait", { seconds: 1 }),
   // Waits twice and reads the Preview's logs, all in one step.
