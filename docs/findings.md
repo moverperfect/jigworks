@@ -1169,7 +1169,7 @@ On 2026-11-09 after #119's deploy (`73941cc`, and docs since, at `c618c87`), fro
 - **The app's code is Cloudflare's own:** `this.ctx.storage.setAlarm(...)` and an `alarm()` handler. `getAlarm()` read the time back, and read `null` once the alarm had rung.
 - **The wrapper can't swap `ctx` for a stand-in.** The `DurableObject` base class refuses one ("constructor parameter 1 is not of type 'DurableObjectState'"). Defining the three methods on the instance's real `ctx.storage` object worked. The platform would rely on that, as it relies on other facet behaviour, so a test should pin it.
 - **The Preview's alarm rang late,** with the Deployment's: the probe set the app host's one alarm for whichever time came last. A real version sets it for the earliest due time.
-- **Unlike Cloudflare,** the probe's alarm isn't written with the instance's other writes in one commit. It's a call to the app host, and is kept even if the instance's call later fails, or `deleteAll()` clears the instance. The recommendation's first two steps close that gap.
+- **Unlike Cloudflare,** the probe's alarm isn't written with the instance's other writes in one commit. It's a call to the app host, and is kept even if the instance's call later fails, or `deleteAll()` clears the instance. ADR 0021 closes that gap.
 
 ### The app host running an app's schedule
 
@@ -1205,44 +1205,7 @@ On 2026-11-09, with `main` at `00e3e43`, from the Developer's signed-in browser 
 - **After a new Build,** the pending time stayed with the instance, and version 2 read it. It never rang either.
 - **Not checked deployed:** the app host keeping alarms, and running a schedule. Both need the probe branch's platform code, so they get checked in the spec's first slice.
 
-### Recommendation
-
-**Give an app's Durable Objects alarms, through the app host, with Cloudflare's own API.** The Agent writes `this.ctx.storage.setAlarm(...)` and `alarm()` as Cloudflare's docs show them. A reminder "the day before the run" is an alarm on the run's instance. A weekly rota is an `alarm()` that sets the next week's alarm. The Agents SDK's `this.schedule()` is built on alarms too. Cron triggers can come later on the same table, if an app needs them; the probe shows they work.
-
-1. **The instance's own storage holds its alarm.** The wrapper (`src/apphost/app-data.ts`) defines `setAlarm`, `getAlarm` and `deleteAlarm` on each instance's `ctx.storage`. They write and read the time under a platform-named key in the instance's own storage. That key commits with the call's other writes, or is lost with them, and `deleteAll()` clears it, as on Cloudflare. `setAlarm` also tells the app host the time, through `AppData`, with the instance's binding and ID from `ctx.props`. The probe sent the time to the app host alone, so a call that failed after `setAlarm` would still have rung.
-2. **The app host's row only wakes the instance.** It keeps one row per instance with a time: slot, binding, ID, name and when. Its own alarm is set for the earliest of those and of the retired Secrets'. `retireSecret` sets the alarm only when none is pending, so it changes to setting it for the earliest due time. When the alarm rings, the app host calls each due instance's platform-named method. That method rings `alarm()` only if the instance's own stored time is due, so a wake for a failed call, a deleted alarm or `deleteAll()` does nothing. The app host deletes its row only after the call returns, and only if the time hasn't changed meanwhile. So an alarm isn't lost if the app host stops mid-ring, and an `alarm()` that sets the next one keeps it.
-   - **Open for the spec: the commit protocol between the two objects.** Cloudflare's guarantee is at least once, and this design doesn't yet give it. Codex's third review found two gaps.
-     - **Retries:** a ring that fails, or that an abort cuts off, needs an in-flight state the retry recognises, while `getAlarm()` reads `null` during `alarm()`, as on Cloudflare.
-     - **Two commits:** the instance's key and the app host's row commit separately. A failed call to `AppData` that the app catches leaves a time with no wake. A wake can come while the call that set it is still running, before its writes commit. A reconciliation rule could cover both, such as the instance reporting its committed time back on each wake, and the app host re-reading it.
-
-3. **Data and code** follow ADR 0015: rows are per slot, an alarm rings with the slot's current code, and deleting the Workspace deletes the rows. `deleteAll()` has deleted the alarm itself since compatibility date 2026-02-24, and the platform's is 2026-10-01.
-4. **The Preview and the Deployment:** each slot's alarms ring by themselves, as each slot's data is its own. That's how the Developer sees a reminder work. But Secrets are shared (ADR 0016), so the Preview's alarms send real email from its test data. The alternative is that the Preview's alarms ring only when the Developer or the Agent asks, through a tool beside `request_preview`. That choice is Jack's (below).
-5. **Limits,** so an app can't run constantly:
-   - An alarm sooner than a minimum interval from now, such as one minute, rings at that interval instead. A loop of alarms then can't ring more often than that.
-   - Each slot has a cap on pending alarms, such as 1,000, and `setAlarm` past it throws, with a message saying why.
-   - Each ring has the app's existing limits (`appLimits`: 10 s of CPU, 50 subrequests) and a wall-time deadline. Rings run one at a time, or a few at once, so one app's backlog can't hold the app host's alarm for long.
-   - Retries: Cloudflare retries a failed `alarm()` up to 6 times, with backoff. The app host catches each ring's error, logs it in the slot's logs, and retries it a few times with backoff, as a row of its own. A failing app then can't delay the retired Secrets' clean-up or other instances' alarms.
-   - A ring that a new Build, a publish or new Secrets cut off (the app host aborts the slot's instances) counts as failed, and is retried.
-6. **Reminders** then come as an add-on: storing what to remind whom of and when, setting the alarm, and sending with the email add-on.
-7. **ADR 0015** needs a new decision, since it lists alarms as not supported. The Templates' notes should say alarms work. A test pins each facet behaviour the design relies on: defining methods on `ctx.storage`, `ctx.props` reaching the instance, and calling `alarm()` under another name. Tests cover a call that fails after `setAlarm`, `deleteAll()`, and an app host that stops mid-ring.
-8. **Words:** "alarm" is Cloudflare's word and the code's. If the page needs to speak of one, "reminder" or "a time the app wakes up" goes in the glossary's "Words on the page" first.
-
-**Not recommended:**
-- **Cron triggers first.** They work through the app host too (above). But "the day before each run" would mean polling every few minutes, and they need a cron parser, time zones (cron is in UTC, so "9am every Monday" moves by an hour in summer time), and their own limits. Add them if an app needs a fixed timetable that an alarm handler can't keep.
-- **The app host calling a route,** such as `POST /__scheduled`. Anyone with the app's URL could call it unless the wrapper blocks it, and it isn't how a Worker is written.
-
-**For Jack, in the spec:**
-
-| Decision | Recommendation | Why |
-| --- | --- | --- |
-| Alarms or cron triggers first | Alarms through the app host | Cloudflare's API, per instance, fits reminders; cron can follow |
-| The Preview's alarms | Ring by themselves | The Developer sees a reminder work, as they will in the Deployment; the cost is real email from test data |
-| Minimum interval | 1 minute | Fine for reminders; caps a loop at 1,440 rings a day per instance |
-| Pending alarms per slot | 1,000 | Room for one per event or person in a small app |
-
-### Found along the way
-
-- **Nothing tells the Agent that `setAlarm` fails.** The Templates' notes list KV, D1, R2, queues and cron triggers as unavailable, but not alarms. An Agent that sets one writes an app whose first call fails with workerd's message. Deployed, later calls then seem to set it, and it never rings. Left for the spec, which changes those notes anyway.
+What was built from this is [ADR 0021](adr/0021-the-app-host-keeps-apps-alarms.md).
 
 ## Live updates over WebSockets (#109)
 
