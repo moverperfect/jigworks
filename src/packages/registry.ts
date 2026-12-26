@@ -32,16 +32,43 @@ export interface Registry {
 
 const registryUrl = "https://registry.npmjs.org";
 const timeoutMs = 30_000;
+// Workers open six connections at once and queue the rest, so more would only
+// wait, with their timeouts running.
+const requestsAtOnce = 6;
 
 /**
  * The npm registry, read with the compact document format. The full format is
  * the only one with publish times, and can be tens of megabytes, so
  * `publishTimes` streams it and keeps only the times. Each document is
- * fetched once per client, so one client should serve one install.
+ * fetched once per client, so one client should serve one install. Any number
+ * can be asked for at once: the client requests a few at a time.
  */
 export function registryClient(): Registry {
   const documents = new Map<string, Promise<PackageDocument | null>>();
   const times = new Map<string, Promise<Record<string, string>>>();
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  let failure: { error: unknown } | null = null;
+  /**
+   * Runs `request`, body and all, once fewer than `requestsAtOnce` others are.
+   * Once one has failed, so has the install, so the rest fail with it, unasked.
+   */
+  const inTurn = async <T>(request: () => Promise<T>): Promise<T> => {
+    if (running >= requestsAtOnce) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running += 1;
+    try {
+      if (failure) throw failure.error;
+      return await request();
+    } catch (error) {
+      failure ??= { error };
+      throw error;
+    } finally {
+      // The next takes this one's place.
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
   const get = (name: string, accept: string) =>
     fetch(`${registryUrl}/${name.replace("/", "%2F")}`, {
       headers: { accept },
@@ -50,13 +77,17 @@ export function registryClient(): Registry {
 
   return {
     document: (name) =>
-      once(documents, name, async () => {
+      once(documents, name, () => inTurn(async () => {
         const response = await get(name, "application/vnd.npm.install-v1+json");
         if (response.status === 404) {
           await response.body?.cancel();
           return null;
         }
-        if (!response.ok) throw new Error(`The npm registry answered ${response.status} for ${name}`);
+        if (!response.ok) {
+          // An unread body holds its connection open.
+          await response.body?.cancel();
+          throw new Error(`The npm registry answered ${response.status} for ${name}`);
+        }
         const body = (await response.json()) as {
           name: string;
           "dist-tags"?: Record<string, string>;
@@ -70,17 +101,17 @@ export function registryClient(): Registry {
           // Without a date, assume it just changed, so publish times get checked.
           modified: body.modified ?? new Date().toISOString(),
         };
-      }),
+      })),
 
     publishTimes: (name) =>
-      once(times, name, async () => {
+      once(times, name, () => inTurn(async () => {
         const response = await get(name, "application/json");
         if (!response.ok || !response.body) {
           await response.body?.cancel();
           throw new Error(`The npm registry answered ${response.status} for ${name}'s publish times`);
         }
         return readPublishTimes(response.body);
-      }),
+      })),
   };
 }
 
