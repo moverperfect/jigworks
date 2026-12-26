@@ -1,6 +1,7 @@
-import { memoryFileSystem, runTsc, type Diagnostic } from "ts-rust-wasm/core";
+import { runTsc, type Diagnostic } from "ts-rust-wasm/core";
 import type { Problem } from "../shared/check-report";
 import { parseJsonc } from "../shared/jsonc";
+import { checkerFiles } from "./files";
 
 export type { Problem };
 
@@ -29,13 +30,15 @@ export function check(
 ): CheckResult {
   const files = new Map<string, string>();
   for (const [path, text] of snapshot) files.set(`${root}/${path}`, text);
-  const fs = memoryFileSystem(files);
+  const fs = checkerFiles(files);
 
   const projects = options.projects ?? projectsOf(snapshot);
   const problems: Problem[] = [];
   for (const project of projects) {
     const { diagnostics = [] } = runTsc(module, {
-      args: ["-p", `${root}/${project}`, "--noEmit"],
+      // One checker: ts-rust starts four by default, each working out the types it
+      // needs for itself, which only helps when they run on threads of their own.
+      args: ["-p", `${root}/${project}`, "--noEmit", "--checkers", "1"],
       cwd: root,
       fs,
       diagnosticsJson: true,
