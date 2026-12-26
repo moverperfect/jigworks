@@ -328,9 +328,11 @@ describe("the Preview", () => {
     expect(long.body.length).toBe(20_000);
     const endless = await agent.requestPreview({ method: "GET", path: "/endless" });
     expect(endless).toMatchObject({ status: 200, truncated: true });
-    const stalled = await agent.requestPreview({ method: "GET", path: "/stalled" });
+    // Each waits out the 10 seconds the Agent gives a response, so they wait together.
+    const [stalled, silent] = await Promise.all(
+      ["/stalled", "/silent"].map((path) => agent.requestPreview({ method: "GET", path })),
+    );
     expect(stalled).toMatchObject({ status: 200, body: "y".repeat(1_000), truncated: true });
-    const silent = await agent.requestPreview({ method: "GET", path: "/silent" });
     expect(silent).toMatchObject({ status: 504, truncated: false });
   }, 60_000);
 
