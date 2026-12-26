@@ -1,5 +1,6 @@
 // A Build's hash, which the Workspace makes before asking the Builder for a
 // Build, so a Build of the same files is reused without sending them.
+import { toBase64 } from "../shared/base64";
 import packedTailwind from "../generated/tailwind.txt";
 import { bundlingVersion, type FileSource } from "./bundling";
 
@@ -34,4 +35,19 @@ export async function hashOf(files: FileSource): Promise<string> {
   await writer.write(encoder.encode(pieces.join("")));
   await writer.close();
   return [...new Uint8Array(await digest.digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Names `files`, for reusing what was made from them: it changes whenever any
+ * of them does. In `hashOf`, a file with NUL characters in it can read as two
+ * files, so here each path and text has its length before it.
+ */
+export function nameOf(files: FileSource): Promise<string> {
+  return hashOf({
+    paths: () => files.paths().map((path) => `${path.length}:${path}`),
+    read: (key) => {
+      const content = files.read(key.slice(key.indexOf(":") + 1));
+      return typeof content === "string" ? `${content.length}:${content}` : content && `base64:${toBase64(content)}`;
+    },
+  });
 }

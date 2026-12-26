@@ -5,14 +5,18 @@ import type { Checker } from "./worker";
 /** A Check run in a Dynamic Worker. */
 export interface IsolatedCheck extends CheckResult {
   filesSent: number;
+  /** Whether the checker crashed on a project, so checking the same files again may go differently. */
+  crashed: boolean;
 }
 
 const compatibilityDate = "2026-10-01";
-// The Worker Loader reuses an isolate by ID, so the ID follows everything the
-// isolate is made from: the bundle, which records ts-rust's hash (see
-// scripts/pack-checker.mjs), and the compatibility date. A deploy that changes
-// either gets a fresh isolate.
-const workerId = `checker-${fnv1a(checkerWorker + compatibilityDate)}`;
+/**
+ * The Worker Loader reuses an isolate by ID, so the ID follows everything the
+ * isolate is made from: the bundle, which records ts-rust's hash (see
+ * scripts/pack-checker.mjs), and the compatibility date. A deploy that changes
+ * either gets a fresh isolate, and no Check from before it is reused.
+ */
+export const checkerId = `checker-${fnv1a(checkerWorker + compatibilityDate)}`;
 
 /**
  * Type-checks a snapshot in a Dynamic Worker rather than the caller's isolate,
@@ -28,7 +32,7 @@ export async function checkInDynamicWorker(
   projects = projectsOf(snapshot),
 ): Promise<IsolatedCheck> {
   const files = Object.fromEntries(snapshot);
-  const worker = loader.get(workerId, async () => ({
+  const worker = loader.get(checkerId, async () => ({
     compatibilityDate,
     mainModule: "checker.js",
     modules: { "checker.js": checkerWorker, "ts_rust.wasm": { wasm: tsRust } },
@@ -37,10 +41,12 @@ export async function checkInDynamicWorker(
   const checker = worker.getEntrypoint<Checker>("Checker");
 
   const problems: Problem[] = [];
+  let crashed = false;
   for (const project of projects) {
     try {
       problems.push(...(await checker.check(files, [project])).problems);
     } catch (error) {
+      crashed = true;
       problems.push({
         file: null,
         line: null,
@@ -54,7 +60,7 @@ export async function checkInDynamicWorker(
       });
     }
   }
-  return { problems, projects, filesSent: snapshot.size };
+  return { problems, projects, filesSent: snapshot.size, crashed };
 }
 
 /** A short, stable hash of a string. */

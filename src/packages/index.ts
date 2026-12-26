@@ -1,4 +1,5 @@
-import type { FileSource } from "../builder/bundling";
+import { filesOf, type FileSource } from "../builder/bundling";
+import { nameOf } from "../builder/hash";
 import type { PackageStatus } from "../shared/check-report";
 import { registryClient, type Registry } from "./registry";
 import { manifestFields, newestVersion, noVersionMessage, resolve, type Manifest } from "./resolve";
@@ -42,6 +43,10 @@ export class Packages {
     storage.sql.exec(
       `CREATE TABLE IF NOT EXISTS workspace_package_files (name TEXT NOT NULL, path TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (name, path))`,
     );
+    // The digest of a Package's files, once worked out (see `digest`). Tables made before it get the column now.
+    if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(workspace_packages)").toArray().some(({ name }) => name === "digest")) {
+      storage.sql.exec("ALTER TABLE workspace_packages ADD COLUMN digest TEXT");
+    }
   }
 
   /** What's installed, and how the last install went. */
@@ -59,19 +64,51 @@ export class Packages {
 
   /** Every Package file, at `node_modules/<name>/<path>`, each read only when asked for (see `FileSource`). */
   files(): FileSource<string> {
-    const rows = new Map<string, readonly [string, string]>(
-      this.storage.sql
-        .exec<{ name: string; path: string }>("SELECT name, path FROM workspace_package_files")
-        .toArray()
-        .map(({ name, path }) => [`node_modules/${name}/${path}`, [name, path]] as const),
-    );
+    let listed: Map<string, readonly [string, string]> | undefined;
+    // Listed when first asked for, as a Build that's reused never asks.
+    const rows = () =>
+      (listed ??= new Map(
+        this.storage.sql
+          .exec<{ name: string; path: string }>("SELECT name, path FROM workspace_package_files")
+          .toArray()
+          .map(({ name, path }) => [`node_modules/${name}/${path}`, [name, path]] as const),
+      ));
     return {
-      paths: () => [...rows.keys()],
+      paths: () => [...rows().keys()],
       read: (path) => {
-        const row = rows.get(path);
-        return row && this.storage.sql.exec<{ content: string }>("SELECT content FROM workspace_package_files WHERE name = ? AND path = ?", ...row).toArray()[0]?.content;
+        const row = rows().get(path);
+        return row && this.content(...row);
       },
     };
+  }
+
+  /** How many files the Packages have. */
+  fileCount(): number {
+    return this.storage.sql.exec<{ files: number }>("SELECT COUNT(*) AS files FROM workspace_package_files").one().files;
+  }
+
+  /**
+   * A digest of every Package's files, which changes whenever they do. An
+   * install replaces a Package's row along with its files, so each Package's
+   * files are read for it once, not each time it's asked for.
+   */
+  async digest(): Promise<string> {
+    const { sql } = this.storage;
+    const digests = new Map<string, string>();
+    for (const { name, digest } of sql.exec<{ name: string; digest: string | null }>("SELECT name, digest FROM workspace_packages").toArray()) {
+      let known = digest;
+      if (known === null) {
+        const paths = sql.exec<{ path: string }>("SELECT path FROM workspace_package_files WHERE name = ?", name).toArray().map(({ path }) => path);
+        known = await nameOf({ paths: () => paths, read: (path) => this.content(name, path) });
+        sql.exec("UPDATE workspace_packages SET digest = ? WHERE name = ?", known, name);
+      }
+      digests.set(name, known);
+    }
+    return nameOf(filesOf(digests));
+  }
+
+  private content(name: string, path: string): string | undefined {
+    return this.storage.sql.exec<{ content: string }>("SELECT content FROM workspace_package_files WHERE name = ? AND path = ?", name, path).toArray()[0]?.content;
   }
 
   /** Only the files a Check reads: type declarations and each Package's package.json. */

@@ -70,8 +70,12 @@ export interface MadeBuild {
 
 /** What the Workspace builds with. */
 export interface Builder {
-  /** Builds, or reuses a recent Build of the same inputs. */
-  build(files: FileSource): Promise<MadeBuild & { cached: boolean }>;
+  /**
+   * Builds, or reuses a recent Build of the same inputs. `inputs`, if given,
+   * names the files, changing whenever they do: when it's the last Build's,
+   * the hash is known without reading them all.
+   */
+  build(files: FileSource, inputs?: string): Promise<MadeBuild & { cached: boolean }>;
 }
 
 /**

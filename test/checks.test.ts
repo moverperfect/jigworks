@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Packages } from "../src/packages";
 import type { Registry } from "../src/packages/registry";
 import type { CheckReport } from "../src/workspace";
@@ -132,5 +132,100 @@ describe("Checks", () => {
     const report = await check(workspace.id);
     expect(report.packages).toMatchObject({ state: "failed", error: "npm is down" });
     expect(report.projects).toEqual(["tsconfig.json"]);
+  });
+});
+
+describe("a Check of the same files as the last", () => {
+  // Each Check's log line says whether it gave the last one's report again.
+  const reuses = () => {
+    const logged = vi.spyOn(console, "log");
+    return () =>
+      logged.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.startsWith('{"event":"check",'))
+        .map((line) => (JSON.parse(line) as { reused: boolean }).reused);
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("gives its report again, as run now, without running the checker", async () => {
+    const workspace = await create("Same");
+    await save(workspace.id, "src/broken.ts", "export const count: number = 'many';\n");
+    const reused = reuses();
+    const first = await check(workspace.id);
+    const second = await check(workspace.id);
+    expect(reused()).toEqual([false, true]);
+    expect(second).toEqual({ ...first, ranAt: second.ranAt });
+    expect(first.counts.error).toBe(1);
+    expect(Date.parse(second.ranAt)).toBeGreaterThanOrEqual(Date.parse(first.ranAt));
+    expect(await (await call(`/api/workspaces/${workspace.id}/check`)).json()).toEqual(second);
+  });
+
+  it("runs again once a file changes, however it was written, and once it changes back", async () => {
+    const workspace = await create("Changed");
+    const reused = reuses();
+    const write = (text: string) =>
+      runInDurableObject(env.WORKSPACES.getByName(workspace.id), (instance) => instance.workspace.writeFile("/src/count.ts", text));
+    await write("export const count: number = 1;\n");
+    expect((await check(workspace.id)).counts.error).toBe(0);
+    await write("export const count: number = 'many';\n");
+    expect((await check(workspace.id)).counts.error).toBe(1);
+    await write("export const count: number = 1;\n");
+    expect((await check(workspace.id)).counts.error).toBe(0);
+    expect(reused()).toEqual([false, false, false]);
+  });
+
+  it("runs again after a Check whose checker crashed", async () => {
+    const workspace = await create("Crashed");
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), async (instance) => {
+      const crashing = { get: () => ({ getEntrypoint: () => ({ check: () => Promise.reject(new Error("out of memory")) }) }) };
+      Object.defineProperty(instance, "env", { value: { ...env, LOADER: crashing }, configurable: true, writable: true });
+      expect((await instance.check()).problems).toEqual([expect.objectContaining({ message: "The Check of tsconfig.json crashed: out of memory" })]);
+      Object.defineProperty(instance, "env", { value: env, configurable: true, writable: true });
+      expect((await instance.check()).problems).toEqual([]);
+    });
+  });
+
+  it("runs again once a Package's files change, although no Workspace file did", async () => {
+    const workspace = await create("Packages changed");
+    const reused = reuses();
+    expect((await check(workspace.id)).counts.error).toBe(0);
+    // As an install does, replacing the Package's row along with its files.
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), (_, state) => {
+      state.storage.sql.exec("DELETE FROM workspace_package_files WHERE name = 'hono' AND path LIKE '%.d.ts'");
+      state.storage.sql.exec("INSERT OR REPLACE INTO workspace_packages (name, version) VALUES ('hono', '4.13.19')");
+    });
+    expect((await check(workspace.id)).counts.error).toBeGreaterThan(0);
+    expect(reused()).toEqual([false, false]);
+  });
+});
+
+describe("the Packages' digest", () => {
+  it("follows what's installed, and reads each Package's files once", async () => {
+    const workspace = await create("Digest");
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), async (_, state) => {
+      const packages = new Packages(state.storage, env.PACKAGE_CACHE);
+      const hono = await packages.digest();
+      expect(await packages.digest()).toBe(hono);
+      await packages.install(JSON.stringify({ dependencies: { "@fake/a": "1.0.0", hono: "4.13.19" } }));
+      const both = await packages.digest();
+      expect(both).not.toBe(hono);
+      // Its files aren't read again, so a change behind the install's back isn't seen.
+      state.storage.sql.exec("UPDATE workspace_package_files SET content = 'x' WHERE name = 'hono'");
+      expect(await packages.digest()).toBe(both);
+      await packages.install(JSON.stringify({ dependencies: { "@fake/a": "1.0.0" } }));
+      expect(await packages.digest()).not.toBe(both);
+    });
+  });
+
+  it("is worked out for Packages installed before there was one", async () => {
+    const workspace = await create("Old table");
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), async (_, state) => {
+      const digest = await new Packages(state.storage, env.PACKAGE_CACHE).digest();
+      state.storage.sql.exec("ALTER TABLE workspace_packages DROP COLUMN digest");
+      expect(await new Packages(state.storage, env.PACKAGE_CACHE).digest()).toBe(digest);
+    });
   });
 });
