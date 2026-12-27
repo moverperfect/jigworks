@@ -3,7 +3,7 @@ import { nameOf } from "../builder/hash";
 import type { PackageStatus } from "../shared/check-report";
 import { registryClient, type Registry } from "./registry";
 import { manifestFields, newestVersion, noVersionMessage, resolve, type Manifest } from "./resolve";
-import { downloadPackage } from "./tarball";
+import { downloadTarball, TarballBudget, unpack } from "./tarball";
 
 export type { PackageStatus };
 
@@ -11,6 +11,13 @@ export type { PackageStatus };
 export type AddResult =
   | { ok: true; name: string; version: string; packageJson: string }
   | { ok: false; error: string };
+
+/** An install that has started and not ended. */
+interface RunningInstall {
+  fingerprint: string;
+  /** How many times it has started. */
+  tries: number;
+}
 
 interface InstallRecord {
   /** The dependency fields the installed Packages were resolved from. */
@@ -23,6 +30,11 @@ interface InstallRecord {
 // Kept in the Durable Object's own key-value storage, which is part of its
 // SQLite database (not Workers KV, which ADR 0004 rules out).
 const recordKey = "packages:install";
+// Kept while an install runs, so one that's cut off, by a restart or by running
+// out of memory, is known about afterwards.
+const runningKey = "packages:installing";
+// How many times an install that keeps being cut off is tried without anyone asking.
+const maxCutOff = 2;
 // The Package files a Check reads, and the Agent can: type declarations and package.json files.
 const declarationFilter = "path LIKE '%.d.ts' OR path LIKE '%.d.mts' OR path LIKE '%.d.cts' OR path = 'package.json' OR path LIKE '%/package.json'";
 const packageName = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
@@ -145,7 +157,8 @@ export class Packages {
    * Installs what `packageJson` lists, unless that's already installed. A
    * failure is recorded, not thrown. With `retryFailed` false, a failed
    * install of the same dependency fields isn't tried again (a Check doesn't
-   * wait on npm for something that failed before).
+   * wait on npm for something that failed before), nor is one that was cut
+   * off twice. The Packages change all together, or not at all.
    */
   async install(
     packageJson: string,
@@ -157,12 +170,25 @@ export class Packages {
   ): Promise<PackageStatus> {
     const manifest = parseManifest(packageJson);
     if (typeof manifest === "string") {
-      this.storage.kv.put<InstallRecord>(recordKey, { fingerprint: "", outcome: "failed", warnings: [], error: manifest });
+      this.finish({ fingerprint: "", outcome: "failed", warnings: [], error: manifest });
       return this.status();
     }
     const fingerprint = JSON.stringify(manifestFields.map((field) => Object.entries(manifest[field] ?? {}).sort()));
     const previous = this.storage.kv.get<InstallRecord>(recordKey);
-    if (previous?.fingerprint === fingerprint && (previous.outcome === "installed" || !retryFailed)) return this.status();
+    const running = this.storage.kv.get<RunningInstall>(runningKey);
+    const tries = running?.fingerprint === fingerprint ? running.tries : 0;
+    if (previous?.fingerprint === fingerprint && (previous.outcome === "installed" || (!retryFailed && tries === 0))) return this.status();
+
+    if (tries >= maxCutOff && !retryFailed) {
+      this.finish({
+        fingerprint,
+        outcome: "failed",
+        warnings: [],
+        error: "the install was cut off before it finished, more than once. The Packages may be too large to install here.",
+      });
+      return this.status();
+    }
+    this.storage.kv.put<RunningInstall>(runningKey, { fingerprint, tries: tries + 1 });
 
     // How long resolving and fetching took, for the install's log line. The
     // clock moves only during I/O, which is most of both.
@@ -172,38 +198,32 @@ export class Packages {
       const resolved = Date.now();
       const installed = new Map(this.status().packages.map((p) => [p.name, p.version]));
       const wanted = [...versions.values()].filter((v) => installed.get(v.name) !== v.version);
+      const budget = new TarballBudget();
       // Workers queue connections beyond six, so every download can start at once.
-      const downloads = await Promise.all(
+      const downloads = await allOrStop(
         wanted.map(async (version) => ({
           version,
-          download: await downloadPackage(version.dist.tarball, version.dist, { cache: this.cache }),
+          tarball: await downloadTarball(version.dist.tarball, version.dist, { cache: this.cache, budget }),
         })),
+        () => budget.stop(),
       );
       const fetched = Date.now();
-      for (const { version, download } of downloads) {
-        for (const { path, reason } of download.skipped) {
-          if (reason === "too-large") warnings.push(`${version.name}@${version.version}: ${path} is too large to keep.`);
-        }
-      }
-
       this.storage.transactionSync(() => {
         for (const [name, version] of installed) {
           if (versions.get(name)?.version === version) continue;
           this.storage.sql.exec("DELETE FROM workspace_package_files WHERE name = ?", name);
           this.storage.sql.exec("DELETE FROM workspace_packages WHERE name = ?", name);
         }
-        for (const { version, download } of downloads) {
-          this.storage.sql.exec("INSERT INTO workspace_packages (name, version) VALUES (?, ?)", version.name, version.version);
-          for (const [path, content] of download.files) {
-            this.storage.sql.exec(
-              "INSERT INTO workspace_package_files (name, path, content) VALUES (?, ?, ?)",
-              version.name,
-              path,
-              content,
-            );
+        for (const { version, tarball } of downloads) {
+          const { name } = version;
+          this.storage.sql.exec("INSERT INTO workspace_packages (name, version) VALUES (?, ?)", name, version.version);
+          // Stored as they're unpacked, so no more than one is held.
+          for (const { path, text } of unpack(tarball, version.dist.tarball)) {
+            if (text === null) warnings.push(`${name}@${version.version}: ${path} is too large to keep.`);
+            else this.storage.sql.exec("INSERT OR REPLACE INTO workspace_package_files (name, path, content) VALUES (?, ?, ?)", name, path, text);
           }
         }
-        this.storage.kv.put<InstallRecord>(recordKey, { fingerprint, outcome: "installed", warnings, error: null });
+        this.finish({ fingerprint, outcome: "installed", warnings, error: null });
       });
       console.log(
         JSON.stringify({
@@ -211,15 +231,15 @@ export class Packages {
           workspace,
           packages: versions.size,
           fetched: downloads.length,
-          fromCache: downloads.filter(({ download }) => download.source === "cache").length,
-          tarballBytes: downloads.reduce((sum, { download }) => sum + download.tarballBytes, 0),
+          fromCache: downloads.filter(({ tarball }) => tarball.source === "cache").length,
+          tarballBytes: downloads.reduce((sum, { tarball }) => sum + tarball.bytes.length, 0),
           resolveMs: resolved - started,
           fetchMs: fetched - resolved,
           databaseBytes: this.storage.sql.databaseSize,
         }),
       );
     } catch (error) {
-      this.storage.kv.put<InstallRecord>(recordKey, {
+      this.finish({
         fingerprint,
         outcome: "failed",
         warnings: [],
@@ -227,6 +247,12 @@ export class Packages {
       });
     }
     return this.status();
+  }
+
+  /** Records how an install ended. */
+  private finish(record: InstallRecord): void {
+    this.storage.kv.put<InstallRecord>(recordKey, record);
+    this.storage.kv.delete(runningKey);
   }
 
   /**
@@ -253,6 +279,17 @@ export class Packages {
     const entries = Object.entries({ ...manifest[field], [name]: version }).sort(([a], [b]) => a.localeCompare(b));
     manifest[field] = Object.fromEntries(entries);
     return { ok: true, name, version, packageJson: `${JSON.stringify(manifest, null, 2)}\n` };
+  }
+}
+
+/** What every one of `work` gives, or the first error, once none is still running: at that error, `stop` is called to end the others early. */
+async function allOrStop<T>(work: Promise<T>[], stop: () => void): Promise<T[]> {
+  try {
+    return await Promise.all(work);
+  } catch (error) {
+    stop();
+    await Promise.allSettled(work);
+    throw error;
   }
 }
 
