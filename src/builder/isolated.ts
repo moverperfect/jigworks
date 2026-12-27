@@ -1,6 +1,7 @@
 import builderWorker from "../generated/builder-worker.txt";
 import { beforeDeadline } from "../apphost";
 import { esbuildWasm, platformWorker } from "../platform-worker";
+import { tooBigToBuild } from "../shared/build-report";
 import { bundledStream, unplaced, type FileSource } from "./bundling";
 import { hashOf } from "./hash";
 import type { BuildFailure, BuildResult, Builder, MadeBuild } from "./index";
@@ -36,26 +37,30 @@ export function isolatedBuilder(loader: WorkerLoader, timeoutMs = buildTimeoutMs
 const cachedBuilds = 4;
 
 /**
- * The Build's error when the Builder's isolate goes over its memory limit,
- * which only a smaller app avoids (#99, docs/findings.md). The page shows it
- * as it is, so it's in the page's words (ADR 0018).
+ * How long an app that was too big to build is taken to be so still. The next
+ * Builds of the same files, such as the page's after a save's and the one that
+ * ends a Turn, would each most likely fail again after two more tries, with the caller's
+ * lock held throughout (#218). Not for good, as memory is the isolate's to
+ * share: the same files can build another time.
  */
-export const tooBigToBuild = "Your app has grown too big to build here. Try removing a ready-made part.";
-// Cloudflare's words for it, as the Builder's call fails.
+const tooBigForMs = 10 * 60_000;
+// Cloudflare's words for going over the memory limit, as the Builder's call fails.
 const overMemory = /exceeded (its )?memory limit/i;
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * A Builder that keeps its last few Builds by their inputs' hash, and has
- * `make` make the rest. A `make` that throws, as one whose isolate went over
- * its memory limit twice does, gives a failed Build that isn't kept, so the
- * next try makes it again.
+ * `make` make the rest. A `make` that throws gives a failed Build that isn't
+ * kept, so the next try makes it again, unless its isolate went over its
+ * memory limit twice: then the files are too big for `tooBigForMs`, or until
+ * they're asked for `again`.
  */
-export function cachingBuilder(make: (files: FileSource, hash: string) => Promise<MadeBuild>): Builder {
+export function cachingBuilder(make: (files: FileSource, hash: string) => Promise<MadeBuild>, now = Date.now): Builder {
   const recent = new Map<string, BuildResult>();
   let last: { inputs: string; hash: string } | null = null;
+  let tooBig: { result: BuildFailure; until: number } | null = null;
   return {
-    async build(files, inputs) {
+    async build(files, inputs, { again = false } = {}) {
       const hash = last && last.inputs === inputs ? last.hash : await hashOf(files);
       if (inputs !== undefined) last = { inputs, hash };
       const cached = recent.get(hash);
@@ -63,6 +68,11 @@ export function cachingBuilder(make: (files: FileSource, hash: string) => Promis
         recent.delete(hash);
         recent.set(hash, cached);
         return { result: cached, wasmMemoryBytes: {}, cached: true };
+      }
+      if (tooBig?.result.hash === hash) {
+        if (now() < tooBig.until && !again) return { result: tooBig.result, wasmMemoryBytes: {}, cached: true };
+        // How this try goes replaces it.
+        tooBig = null;
       }
       let made: MadeBuild;
       try {
@@ -72,8 +82,10 @@ export function cachingBuilder(make: (files: FileSource, hash: string) => Promis
         made = await make(files, hash).catch((error: unknown) => (overMemory.test(reasonOf(error)) ? make(files, hash) : Promise.reject(error)));
       } catch (error) {
         const reason = reasonOf(error);
-        const message = overMemory.test(reason) ? tooBigToBuild : `The Build couldn't run: ${reason}`;
+        const outOfMemory = overMemory.test(reason);
+        const message = outOfMemory ? tooBigToBuild : `The Build couldn't run: ${reason}`;
         const result: BuildFailure = { ok: false, hash, errors: [unplaced(message)], warnings: [], missingPackages: [] };
+        if (outOfMemory) tooBig = { result, until: now() + tooBigForMs };
         return { result, wasmMemoryBytes: {}, cached: false };
       }
       recent.set(hash, made.result);

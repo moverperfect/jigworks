@@ -169,9 +169,9 @@ export async function getLatestCheck(id: string): Promise<CheckReport | null> {
   return request("GET", `${workspaceApiPath(id)}/check`);
 }
 
-/** Runs a Build and returns its report. A Build goes ahead whatever the Check found. */
-export async function runBuild(id: string): Promise<BuildReport> {
-  return request("POST", `${workspaceApiPath(id)}/build`);
+/** Runs a Build and returns its report. A Build goes ahead whatever the Check found, and with `again`, although the app was too big a moment ago. */
+export async function runBuild(id: string, again = false): Promise<BuildReport> {
+  return request("POST", `${workspaceApiPath(id)}/build`, { again });
 }
 
 /** The latest Build's report, or null if no Build has run yet. */

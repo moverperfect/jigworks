@@ -32,6 +32,8 @@ export interface Checks {
   checkSoon(): void;
   /** Runs a Check and then a Build. */
   checkNow(): void;
+  /** Does the same, building an app that was too big to build a moment ago. */
+  buildAgain(): void;
   /** Shows the stored reports, such as those from the Check and Build that end each Turn. */
   showLatest(): void;
   /** Takes the reports away, with any on their way, after undoing the Turn that started the app they were of. */
@@ -63,6 +65,7 @@ export function useChecks(id: string, started: boolean): Checks {
   const scheduler = useRef<CheckScheduler | null>(null);
   const loadLatest = useRef<(() => Promise<void>) | null>(null);
   const saves = useRef(0);
+  const again = useRef(false);
 
   useEffect(() => {
     let current = true;
@@ -97,10 +100,12 @@ export function useChecks(id: string, started: boolean): Checks {
     // One scheduler for both, so each Build follows its Check and sees the same saves.
     const checks = createCheckScheduler(async () => {
       const savesBefore = saves.current;
+      const buildAgain = again.current;
+      again.current = false;
       await run(runCheck, setChecking, setError, (report, tookMs) => show(report, savesBefore, tookMs));
       // A Build goes ahead whatever the Check found. The Workspace also builds
       // after a save itself, for the Preview; whichever comes second is cached.
-      if (current) await run(runBuild, setBuilding, setBuildError, showBuild);
+      if (current) await run((app) => runBuild(app, buildAgain), setBuilding, setBuildError, showBuild);
     });
     scheduler.current = checks;
 
@@ -149,6 +154,10 @@ export function useChecks(id: string, started: boolean): Checks {
       scheduler.current?.checkSoon();
     },
     checkNow: () => scheduler.current?.checkNow(),
+    buildAgain() {
+      again.current = true;
+      scheduler.current?.checkNow();
+    },
     showLatest() {
       // If the stored reports can't be read, a Check and Build make new ones.
       loadLatest.current?.().catch(() => scheduler.current?.checkNow());

@@ -1,5 +1,5 @@
-import { useId, type ReactNode } from "react";
-import type { BuildReport } from "../../src/shared/build-report.ts";
+import { useId, useRef, type ReactNode } from "react";
+import { isTooBig, type BuildReport } from "../../src/shared/build-report.ts";
 import type { CheckReport, Severity } from "../../src/shared/check-report.ts";
 import type { TestReport } from "../../src/shared/test-report.ts";
 import { ErrorMessage } from "./ErrorMessage";
@@ -57,6 +57,7 @@ export function ProblemsPanel({
   onOpen: OpenAt;
 }) {
   const id = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
   const { report, reportTookMs, checking, error, build, buildTookMs, building, buildError } = checks;
 
   // Before the app has started there are no files, so no Check runs.
@@ -90,11 +91,22 @@ export function ProblemsPanel({
     );
   }
 
+  // Not while one runs, or each press would queue another Build.
+  const buildAgain =
+    checking || building
+      ? undefined
+      : () => {
+          // The button goes once the app builds, so focus stays with the list.
+          toggle.current?.focus();
+          checks.buildAgain();
+        };
+
   return (
     <section aria-labelledby={`${id}-heading`}>
       <div className="problems-header">
         <h3 id={`${id}-heading`} className="problems-heading">
           <button
+            ref={toggle}
             type="button"
             className="problems-toggle"
             aria-expanded={expanded}
@@ -121,10 +133,17 @@ export function ProblemsPanel({
       </div>
       <div id={`${id}-body`} className="problems-body" hidden={!expanded}>
         {error && <ErrorMessage error={error} retry={checks.checkNow} />}
-        {buildError && !error && <ErrorMessage error={buildError} retry={checks.checkNow} />}
+        {buildError && !error && <ErrorMessage error={buildError} retry={build && isTooBig(build) ? () => buildAgain?.() : checks.checkNow} />}
         {tests.error && <ErrorMessage error={tests.error} retry={tests.run} />}
         {(report || build || tests.report) && (
-          <ReportProblems report={report} build={build} tests={tests.report} canOpen={canOpen} onOpen={onOpen} />
+          <ReportProblems
+            report={report}
+            build={build}
+            tests={tests.report}
+            canOpen={canOpen}
+            onOpen={onOpen}
+            buildAgain={buildAgain}
+          />
         )}
       </div>
     </section>
@@ -137,12 +156,15 @@ function ReportProblems({
   tests,
   canOpen,
   onOpen,
+  buildAgain,
 }: {
   report: CheckReport | null;
   build: BuildReport | null;
   tests: TestReport | null;
   canOpen(path: string): boolean;
   onOpen: OpenAt;
+  /** Builds an app that was too big, or undefined while a Check or a Build runs. */
+  buildAgain?: () => void;
 }) {
   const packages = report?.packages;
   const packageProblems: { severity: Severity; message: string }[] = [
@@ -175,6 +197,11 @@ function ReportProblems({
         </ProblemGroup>
       )}
       <PlacedGroup heading="Build" problems={buildList} canOpen={canOpen} onOpen={onOpen} />
+      {build && isTooBig(build) && (
+        <button type="button" className="button button-small build-again" onClick={buildAgain} disabled={!buildAgain}>
+          Try again
+        </button>
+      )}
       <PlacedGroup heading="Tests" problems={testList} canOpen={canOpen} onOpen={onOpen} />
       {groups.map((group) => (
         <ProblemGroup key={group.path} heading={group.path} count={group.problems.length}>

@@ -14,8 +14,18 @@ export interface BuildReport {
   ok: boolean;
   /** SHA-256 of the Build's inputs. */
   hash: string;
-  /** Whether a recent Build of the same inputs was reused. */
+  /** Whether a recent Build of the same inputs was reused, or its being too big to build remembered. */
   cached: boolean;
   errors: BuildProblem[];
   warnings: BuildProblem[];
 }
+
+/**
+ * The Build's error when the Builder's isolate goes over its memory limit,
+ * twice (#99, docs/findings.md). The page shows it as it is, so it's in the
+ * page's words (ADR 0018).
+ */
+export const tooBigToBuild = "Your app has grown too big to build here. Try removing a ready-made part.";
+
+/** Whether the Build failed because the app is too big to build. */
+export const isTooBig = (build: BuildReport): boolean => build.errors.some(({ message }) => message === tooBigToBuild);
