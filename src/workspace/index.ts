@@ -39,9 +39,11 @@ import {
   type PreviewRequest,
   type SignInDestination,
 } from "../apphost";
-import type { Build, Builder, FileSource } from "../builder";
+import type { Build, Builder, FileContent, FileSource } from "../builder";
 import { isolatedBuilder, tooBigToBuild } from "../builder/isolated";
-import { checkInDynamicWorker } from "../checker/isolated";
+import { filesOf } from "../builder/bundling";
+import { nameOf } from "../builder/hash";
+import { checkerId, checkInDynamicWorker } from "../checker/isolated";
 import { isHidden, isPackagePath, normalisePath, storeFiles, textOrBytes, WorkspaceStore, type Files } from "../files";
 import { Packages, type PackageStatus } from "../packages";
 import { registryClient, type Registry } from "../packages/registry";
@@ -52,7 +54,7 @@ import type { Secret } from "../shared/secret";
 import type { CheckReport, Problem, Severity } from "../shared/check-report";
 import { validateWorkspaceName } from "../shared/workspace-name";
 import { testFailures, testReportWithin, type TestCounts, type TestFileReport, type TestReport } from "../shared/test-report";
-import { bundleTestsInDynamicWorker, isTestFile, testInDynamicWorkers, vitestTypes } from "../tester";
+import { bundleTestsInDynamicWorker, isTestFile, testInDynamicWorkers, vitestTypes, vitestTypesId } from "../tester";
 import {
   idleState,
   maxRetries,
@@ -83,6 +85,8 @@ export type PackageAdded = DeveloperChange<{ version: string; status: PackageSta
 export type AddonsAdded = DeveloperChange<{ added: Addon[]; had: Addon[]; written: string[]; tests: string[]; status: PackageStatus | null }>;
 
 const checkKey = "check:latest";
+// What the kept Check read (see `inputs`), and with which checker, so a Check of the same files is reused.
+const checkInputsKey = "check:inputs";
 const buildKey = "build:latest";
 const testKey = "test:latest";
 // The app's label, which names its app host and its hostnames (ADR 0012).
@@ -107,7 +111,7 @@ const previewTrySeconds = 5;
 const turnAddonsKey = "turn:addons";
 // What the Workspace keeps about its app, which undoing the Turn that started the app forgets.
 // A new key about the app belongs here too.
-const appKeys = [appStartedKey, appLabelKey, appSentKey, checkKey, buildKey, testKey, previewTriedKey];
+const appKeys = [appStartedKey, appLabelKey, appSentKey, checkKey, checkInputsKey, buildKey, testKey, previewTriedKey];
 // A report is kept in one key-value row, which holds at most 2 MB, so its
 // problems are trimmed to a budget well inside that.
 const reportBudgetBytes = 1_000_000;
@@ -508,15 +512,27 @@ export class Workspace extends Think<Env, ConversationState> {
    * Think's tools write files without going through `writeFile`. Every
    * Check goes to Workers Logs, with what asked for it. A deployed Worker's
    * clock doesn't move during a Check, so only a Developer's Check is timed,
-   * by the platform Worker (stage 2 in docs/findings.md).
+   * by the platform Worker (stage 2 in docs/findings.md). A Check of the same
+   * files as the last gives its report again, as opening the page and ending
+   * a Turn often do.
    */
   async check(by: RequestedBy = "developer"): Promise<CheckReport> {
     return this.exclusive(async () => {
       const ranAt = new Date().toISOString();
       const packages = await this.install({ retryFailed: false });
+      // Read once: the Agent's tools write files whatever else is running, and the report is kept for what was read here.
+      const own = this.files.snapshot();
+      const inputs = `${checkerId} ${vitestTypesId()} ${await this.inputs(own)}`;
+      const kept = this.ctx.storage.kv.get<string>(checkInputsKey) === inputs && this.ctx.storage.kv.get<CheckReport>(checkKey);
+      if (kept) {
+        const report: CheckReport = { ...kept, ranAt, packages };
+        this.ctx.storage.kv.put(checkKey, report);
+        console.log(JSON.stringify({ event: "check", workspace: this.name, by, isolate: isolateName(), reused: true, counts: report.counts, packages: packages.state }));
+        return report;
+      }
       // The platform's `vitest` comes last, so a Package can't stand in for it (ADR 0017).
-      const snapshot = new Map([...this.files.snapshot(), ...this.packages.declarations(), ...vitestTypes()]);
-      const { problems, projects } = await checkInDynamicWorker(this.env.LOADER, tsRust, snapshot);
+      const snapshot = new Map([...own, ...this.packages.declarations(), ...vitestTypes()]);
+      const { problems, projects, crashed } = await checkInDynamicWorker(this.env.LOADER, tsRust, snapshot);
       const report: CheckReport = {
         ranAt,
         projects,
@@ -525,7 +541,9 @@ export class Workspace extends Think<Env, ConversationState> {
         packages,
       };
       this.ctx.storage.kv.put(checkKey, report);
-      console.log(JSON.stringify({ event: "check", workspace: this.name, by, isolate: isolateName(), counts: report.counts, packages: packages.state }));
+      // A crash may have been the isolate's memory, so the next Check tries again.
+      this.ctx.storage.kv.put(checkInputsKey, crashed ? "" : inputs);
+      console.log(JSON.stringify({ event: "check", workspace: this.name, by, isolate: isolateName(), reused: false, counts: report.counts, packages: packages.state }));
       return report;
     });
   }
@@ -550,9 +568,9 @@ export class Workspace extends Think<Env, ConversationState> {
     return this.exclusive(async () => {
       const ranAt = new Date().toISOString();
       await this.install({ retryFailed: false });
-      const files = this.withPackages();
+      const own = this.files.contents();
       this.builder ??= isolatedBuilder(this.env.LOADER);
-      const { result, wasmMemoryBytes, receivingMs, cached } = await this.builder.build(files);
+      const { result, wasmMemoryBytes, receivingMs, cached } = await this.builder.build(this.withPackages(own), await this.inputs(own));
       const report: BuildReport = {
         ranAt,
         ok: result.ok,
@@ -576,7 +594,7 @@ export class Workspace extends Think<Env, ConversationState> {
           missingPackages: result.ok ? [] : result.missingPackages,
           tailwindFailure: result.ok ? null : (result.tailwindFailure ?? null),
           tailwindCandidates: result.ok ? (result.tailwindCandidates ?? null) : null,
-          files: files.paths().length,
+          files: own.size + this.packages.fileCount(),
           wasmMemoryBytes,
           receivingMs,
         }),
@@ -974,17 +992,27 @@ export class Workspace extends Think<Env, ConversationState> {
   }
 
   /**
+   * Names `own`, the Workspace's files, and its Packages: it changes whenever
+   * any of them does. The Packages' files, which are most of a large app,
+   * aren't read again for it (see `Packages.digest`). Only from inside
+   * `exclusive`, as an install changes the Packages.
+   */
+  private async inputs(own: ReadonlyMap<string, FileContent>): Promise<string> {
+    return `${await nameOf(filesOf(own))} ${await this.packages.digest()}`;
+  }
+
+  /**
    * The Workspace's files and its Packages, for a Build or the tests, each
    * Package file read only when it's sent (#87). A Package's file stands in
    * for a Workspace file at the same path.
    */
-  private withPackages(): FileSource {
-    const own = this.files.contents();
+  private withPackages(own: ReadonlyMap<string, FileContent> = this.files.contents()): FileSource {
     const packages = this.packages.files();
-    const packagePaths = new Set(packages.paths());
+    let listed: Set<string> | undefined;
+    const packagePaths = () => (listed ??= new Set(packages.paths()));
     return {
-      paths: () => [...[...own.keys()].filter((path) => !packagePaths.has(path)), ...packagePaths],
-      read: (path) => (packagePaths.has(path) ? packages.read(path) : own.get(path)),
+      paths: () => [...[...own.keys()].filter((path) => !packagePaths().has(path)), ...packagePaths()],
+      read: (path) => (packagePaths().has(path) ? packages.read(path) : own.get(path)),
     };
   }
 

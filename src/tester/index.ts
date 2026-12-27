@@ -27,6 +27,11 @@ let types: Map<string, string> | null = null;
 export const vitestTypes = (): Map<string, string> =>
   (types ??= new Map(Object.entries(JSON.parse(packedTypes) as Record<string, string>)));
 
+let typesId = "";
+
+/** Changes whenever the platform's `vitest` types do. */
+export const vitestTypesId = (): string => (typesId ||= fnv1a(packedTypes));
+
 const testerModule = "tester.js";
 const bundlerModule = "bundler.js";
 const bundlerCompatibilityDate = "2026-10-01";
