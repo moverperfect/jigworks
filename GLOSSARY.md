@@ -41,7 +41,7 @@ The runnable form of a Workspace's code, made from its files as they were at one
 _Avoid_: Bundle, artifact, compile
 
 **Test**:
-Code in a Workspace file named like `src/index.test.ts` that runs the app's code and says whether it behaves, written with vitest's API. The platform runs a Workspace's tests with its own vitest (ADR 0017), when the Agent or the Developer asks and at the end of every Turn. Failing tests show in the problems list, but don't make the Agent retry.
+Code in a Workspace file named like `src/index.test.ts` that runs the app's code and says whether it behaves, written with vitest's API. The platform runs a Workspace's tests with its own vitest (ADR 0017), when the Agent or the Developer asks and at the end of every Turn, unless nothing has changed since they last all ran with no failure. Failing tests show in the problems list, but don't make the Agent retry.
 _Avoid_: Spec, test suite
 
 **Front end**:
