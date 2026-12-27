@@ -1262,10 +1262,10 @@ On 2026-11-09, with `main` at `00e3e43`, from the Developer's signed-in browser 
 | --- | --- | --- |
 | Hibernation (`acceptWebSocket`) or `accept()`, in the Preview | `500`, from the probe app's catch: `DataCloneError: Could not serialize object of type "WebSocket". This type does not support serialization.` | started once, and its code accepted the socket |
 
-- **Why:** the facet's own `fetch` returns the `101`, but the app host returns it to `AppData`, and `AppData` to the app, by RPC. `Response`'s serialiser includes its `webSocket`, and `WebSocket` isn't serialisable (`src/workerd/api/http.c++`, whose comment says "we could add support for sending it over RPC in the future"; `src/workerd/jsg/ser.c++`). The Agents SDK says the same: "WebSocket handles cannot be serialized over RPC". The instance is left holding a socket nobody can reach.
+- **Why:** the facet's own `fetch` returns the `101`, but the app host returns it to `AppData`, and `AppData` to the app, by RPC. `Response`'s serialiser includes its `webSocket`, and `WebSocket` isn't serialisable (`src/workerd/api/http.c++`, whose comment says "we could add support for sending it over RPC in the future"; `src/workerd/jsg/ser.c++`). The Agents SDK says the same: "WebSocket handles cannot be serialized over RPC". The instance is left holding a socket nobody can reach, until the platform's isolate collects the other end as garbage, which closes it (found locally on 2026-12-26).
 - **Only the Preview was measured;** the Deployment's stand-in is the same code.
 - **An app's Worker can hold a socket of its own,** with `new WebSocketPair()`, and the app host passes it through (`test/preview.test.ts`). But it can't reach other pages' sockets: they're held by other requests, in isolates that may be on other machines. So it isn't a way to live updates.
-- **`test/app-data.test.ts` pins this,** and the stranded socket: if a workerd upgrade lets RPC carry a WebSocket, it fails.
+- **`test/app-data.test.ts` pins this,** and that the instance accepted the socket: if a workerd upgrade lets RPC carry a WebSocket, it fails.
 
 ### Upgrades over `fetch` (probe)
 

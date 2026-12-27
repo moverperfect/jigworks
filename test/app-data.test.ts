@@ -262,19 +262,20 @@ export default {
       "src/index.ts",
       `import { DurableObject } from "cloudflare:workers";
 export class Room extends DurableObject {
-  sockets() {
-    return this.ctx.getWebSockets().length;
+  accepted() {
+    return this.ctx.storage.kv.get("accepted") ?? 0;
   }
   override async fetch() {
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
+    this.ctx.storage.kv.put("accepted", this.ctx.getWebSockets().length);
     return new Response(null, { status: 101, webSocket: client });
   }
 }
 export default {
   async fetch(request: Request, env: { ROOM: DurableObjectNamespace<Room> }) {
     const room = env.ROOM.getByName("a");
-    return request.headers.has("Upgrade") ? room.fetch(request) : new Response(String(await room.sockets()));
+    return request.headers.has("Upgrade") ? room.fetch(request) : new Response(String(await room.accepted()));
   },
 };
 `,
@@ -286,7 +287,8 @@ export default {
       status: 500,
       body: expect.stringContaining('DataCloneError: Could not serialize object of type "WebSocket"'),
     });
-    // The instance still holds the socket it accepted, which nobody can reach.
+    // The instance did accept the socket: only handing it back failed. It isn't asked what it holds now,
+    // as the socket closes once the platform's isolate collects the other end, which nobody can reach.
     expect(await inPreview(workspace.id, "/")).toBe("1");
   });
 
