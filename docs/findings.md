@@ -144,7 +144,7 @@ The isolate ID showed when Cloudflare replaced the probe's isolate:
 
 **Verdict: yes, locally: the large app's Check takes about half the time, end to end.** ts-rust's in-memory file system went through every file each time it was asked about a folder, and resolving the large app's imports asks about 4,200 paths among 7,700 files. The Check now gives ts-rust the folders in an index (`src/checker/files.ts`). It also runs one checker, where ts-rust starts four by default, each working out types for itself on the one thread there is. Deployed, see "Five speed-ups, live" at the end.
 
-- **Under `wrangler dev`,** on a shared development machine on 2026-12-25, with the apps `scripts/large-workspace.mjs` makes, as the API caller sees a Check of an unchanged app:
+- **Under `wrangler dev`,** on a shared development machine on 2026-12-25, with apps made by [the large-app script](#builds-of-a-large-app-87), as the API caller sees a Check of an unchanged app:
 
 | Shape | Before | After |
 | --- | ---: | ---: |
@@ -288,7 +288,7 @@ The isolate ID showed when Cloudflare replaced the probe's isolate:
 
 - **What tells them apart:** a hash of the Workspace's own files, and a digest of each Package's files, worked out once per install and kept with the Package. For a Check, also which checker and which `vitest` types, so a deploy that changes either checks again. A Check whose checker crashed is never reused.
 - **A Build's own hash is made as before,** so no app shows as having unpublished changes because of this.
-- **Measured** under `wrangler dev` on a shared development machine on 2026-12-25, with the apps `scripts/large-workspace.mjs` makes, as the API caller sees each call. "Before" is `main` at `f6c1e7f`.
+- **Measured** under `wrangler dev` on a shared development machine on 2026-12-25, with apps made by [the large-app script](#builds-of-a-large-app-87), as the API caller sees each call. "Before" is `main` at `f6c1e7f`.
 
 | With nothing changed | Before | After |
 | --- | ---: | ---: |
@@ -802,7 +802,7 @@ The typed address went into the app's `vars` in `wrangler.jsonc`.
 
 ### How it was measured
 
-- **The app:** made by `scripts/large-workspace.mjs` through the API, with no Turns. It's the Worker + React Template with 120 components, 30 pages and 10 server routes, using recharts 3.10.1, date-fns 4.4.0, and @mui/material 9.5.0 with @emotion/react 11.14.0 and @emotion/styled 11.14.1. Every page and component imports from them, so the Build bundles them.
+- **The app:** made by the large-app script through the API, with no Turns. The script has done its job and is deleted; [`scripts/large-workspace.mjs` at `92748ff`](https://github.com/moverperfect/jigworks/blob/92748ff/scripts/large-workspace.mjs) is its last version. The app is the Worker + React Template with 120 components, 30 pages and 10 server routes, using recharts 3.10.1, date-fns 4.4.0, and @mui/material 9.5.0 with @emotion/react 11.14.0 and @emotion/styled 11.14.1. Every page and component imports from them, so the Build bundles them.
   - **Workspace files:** 180, 918 KB.
   - **Packages:** 122 after resolution, in 16,812 files of 46.6 MB. A bundle takes in 9,513 of those files, 36.6 MB; a Check reads 10.6 MB of type declarations and `package.json` files.
   - **Each round** is what a Developer's edit causes on the page: a save of one component, then a Check and a Build (`client/src/useChecks.ts`). The Workspace also builds a second after a save, so one of the two Builds is new and the other reused.
@@ -843,7 +843,7 @@ Locally, ten rounds in the finished app, with a fresh Builder. Each round's new 
 - **The cost of sending the files:** a stream of 9,513 files and 36.6 MB for each new Build, which one call couldn't carry (32 MiB). The Builder took 0.7–1.0 s to receive it, about 4% of the Build, on a machine with a load average over 30 from other work. A reused Build sends nothing. The Builder logged it as `receivingMs`. Deployed, it read 0: the clock didn't move while the stream arrived, so it measured nothing there, and is gone.
 - **Hash and output unchanged:** the hash is computed as before from every file, type declarations included. The Build tests check it against the old one, and check a Builder's Build equals one made in this isolate (`test/builder.test.ts`).
 
-**A Turn,** with the scripted model, locally, in a second copy of the app whose first message picked the `break-then-fix` script (`scripts/large-workspace.mjs`'s `turn`):
+**A Turn,** with the scripted model, locally, in a second copy of the app whose first message picked the `break-then-fix` script (the large-app script's `turn`):
 
 | Turn | Steps | End-of-Turn Check | End-of-Turn Build | esbuild in the Builder | Receiving the files | Durable Object's isolate |
 | --- | ---: | --- | --- | ---: | ---: | --- |
@@ -897,7 +897,7 @@ On 2026-11-09 after #98's deploy (`939735a`), the same ten rounds in two Workspa
 ### How it was measured
 
 - **Platform:** `wrangler dev` on a shared development machine, on 2026-11-09. Local workerd enforces no memory limit, so these figures are esbuild's linear memory in the Builder (#87), not outcomes.
-- **The apps:** `scripts/large-workspace.mjs`, with three new shapes between the moderate and the large:
+- **The apps:** made by [the large-app script](#builds-of-a-large-app-87), with three new shapes between the moderate and the large:
 
 | Shape | Components, pages, routes | Packages added | Packages after resolution | Files sent to the Builder |
 | --- | --- | --- | ---: | ---: |
@@ -969,7 +969,7 @@ On 2026-11-09 after #119's deploy (`73941cc`, and docs since, at `c618c87`), fro
 
 **Verdict: yes, locally: a Build after an edit takes about 40% of the time or less, with the same output.** esbuild runs as a Go program inside the Builder, and its browser build hands that program every message from a `setTimeout` of its own. The large app's Build sends about 10,000 of them and the moderate one's about 1,700, and under workerd each timer cost 1.5–1.9 ms. Now they're delivered in microtasks, but for every 16th (`scripts/deliver-soon.mjs`). Deployed, see "Five speed-ups, live" at the end.
 
-- **Platform:** `wrangler dev` on a shared development machine on 2026-12-25, with the apps `scripts/large-workspace.mjs` makes. Each time is the API caller's, for a new Build after a save. "Before" is `main` at `f6c1e7f`.
+- **Platform:** `wrangler dev` on a shared development machine on 2026-12-25, with apps made by [the large-app script](#builds-of-a-large-app-87). Each time is the API caller's, for a new Build after a save. "Before" is `main` at `f6c1e7f`.
 
 | Shape | Before | After |
 | --- | ---: | ---: |
@@ -1631,7 +1631,7 @@ Live checks and acceptance journeys get past Access with the "Jigworks live chec
 **Verdict: two held up clearly, one held in part, and two can't be told from these figures.** A Check with nothing changed (#183) and resolving an install (#180) are much faster deployed. A Build after an edit (#179) gained far less than the 60% it did locally.
 
 - **Platform:** the deployed platform at `main` (`92748ff`), checked on 2026-12-27 through the API with the service token, from the development machine in the UK, with `wrangler tail` capturing. No deploy ran meanwhile.
-- **Apps:** seven, made with `scripts/large-workspace.mjs` or from the Worker + React Template, and deleted afterwards. No Turns ran.
+- **Apps:** seven, made by [the large-app script](#builds-of-a-large-app-87) or from the Worker + React Template, and deleted afterwards. No Turns ran.
 - **What limits the comparison:** the earlier live figures are from the Developer's browser in November, and other changes have been deployed since. So a small difference says nothing about these five.
 
 | Change | Measured | Before, live | Now, live | Held live? |
