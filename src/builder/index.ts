@@ -1,9 +1,8 @@
 import { createApp, createWorker, type Modules } from "@cloudflare/worker-bundler";
 import { init as initLexer, parse } from "es-module-lexer/js";
 import type { BuildProblem } from "../shared/build-report";
-import { parseJsonc } from "../shared/jsonc";
 import { platformEnvPrefix } from "../apphost/app-data";
-import { bundlerFiles, esbuildProblems, filesOf, missingImports, textFiles, unplaced, type FileContent, type FileSource, type Snapshot } from "./bundling";
+import { bundlerFiles, esbuildProblems, filesOf, inWrangler, missingImports, textFiles, unplaced, wranglerConfig, type FileContent, type FileSource, type Snapshot } from "./bundling";
 import { hashOf } from "./hash";
 import { frontEnd, type TailwindFailure } from "./front-end";
 
@@ -89,14 +88,10 @@ export interface Builder {
 export async function build(contents: ReadonlyMap<string, FileContent>, hash?: string): Promise<BuildResult> {
   hash ??= await hashOf(filesOf(contents));
   const snapshot = textFiles(contents);
-  const files = bundlerFiles(snapshot);
-  const config = (parseJsonc(snapshot.get("wrangler.jsonc") ?? "{}") ?? {}) as {
-    compatibility_date?: string;
-    compatibility_flags?: string[];
-    vars?: Record<string, unknown>;
-    assets?: WranglerAssets;
-    main?: string;
-  };
+  const read = wranglerConfig(snapshot);
+  if (read.problem) return { ok: false, hash, errors: [read.problem], warnings: [], missingPackages: [] };
+  const { config } = read;
+  const files = bundlerFiles(snapshot, config);
   // The bindings' problems come with any others, so the Agent sees them all at once.
   const bindings = wranglerBindings(config);
   const fail = (errors: BuildProblem[], more: Partial<BuildFailure> = {}): BuildFailure => ({
@@ -186,7 +181,7 @@ export async function build(contents: ReadonlyMap<string, FileContent>, hash?: s
     ),
     assets,
     assetManifest,
-    assetSettings: assetSettings(config.assets),
+    assetSettings: assetSettings((config.assets ?? {}) as WranglerAssets),
     durableObjects: bindings.durableObjects,
     tailwindCandidates,
     warnings,
@@ -225,7 +220,6 @@ const unsupported: { key: string; lists: (config: Record<string, unknown>) => un
   { key: "triggers.crons", lists: (config) => [(config.triggers as { crons?: unknown } | undefined)?.crons], isNot: "cron triggers aren't" },
 ];
 
-const inWrangler = { file: "wrangler.jsonc", line: null, column: null };
 const jsName = /^[A-Za-z_$][\w$]*$/;
 
 /**
@@ -284,7 +278,7 @@ function publicAssets(contents: ReadonlyMap<string, FileContent>): Build["assets
 }
 
 /** `assets` from `wrangler.jsonc`, with Cloudflare's defaults. Anything the app host can't do is left at its default. */
-function assetSettings(assets: WranglerAssets = {}): AssetSettings {
+function assetSettings(assets: WranglerAssets): AssetSettings {
   const first = assets.run_worker_first;
   return {
     notFoundHandling: assets.not_found_handling === "single-page-application" ? "single-page-application" : "none",

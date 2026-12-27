@@ -3,6 +3,7 @@
 import { parse } from "es-module-lexer/js";
 import { fromBase64, toBase64 } from "../shared/base64";
 import type { BuildProblem } from "../shared/build-report";
+import { parseJsonc } from "../shared/jsonc";
 
 /** A Workspace's text files and Packages: path relative to the Workspace root, to text. */
 export type Snapshot = ReadonlyMap<string, string>;
@@ -81,8 +82,33 @@ export async function snapshotFrom(stream: ReadableStream<Uint8Array>): Promise<
   return snapshot;
 }
 
-/** Changes when the same files bundle differently, so a Build's hash does too. 2: no `node` conditions. 3: `NODE_ENV` is `"production"`. */
-export const bundlingVersion = 3;
+/** Changes when the same files bundle differently, so a Build's hash does too. 2: no `node` conditions. 3: `NODE_ENV` is `"production"`. 4: the platform's own reading of `wrangler.jsonc`. */
+export const bundlingVersion = 4;
+
+/** What the platform reads in an app's `wrangler.jsonc`. */
+export interface WranglerConfig {
+  main?: string;
+  compatibility_date?: string;
+  compatibility_flags?: string[];
+  [setting: string]: unknown;
+}
+
+/** Where a problem with `wrangler.jsonc` as a whole is. */
+export const inWrangler = { file: "wrangler.jsonc", line: null, column: null };
+
+/** An app's `wrangler.jsonc`, or why it can't be read. An app without one has no settings. */
+export function wranglerConfig(snapshot: Snapshot): { config: WranglerConfig; problem?: undefined } | { problem: BuildProblem } {
+  const config = parseJsonc(snapshot.get("wrangler.jsonc") ?? "{}");
+  const wrong = (message: string) => ({ problem: { message, ...inWrangler } });
+  if (config === undefined) return wrong("wrangler.jsonc isn't valid JSON.");
+  if (config === null || typeof config !== "object" || Array.isArray(config)) return wrong("wrangler.jsonc isn't a JSON object.");
+  const { compatibility_date: date, compatibility_flags: flags } = config as Record<string, unknown>;
+  if (date != null && typeof date !== "string") return wrong("compatibility_date in wrangler.jsonc must be a date in quotes, such as \"2026-10-01\".");
+  if (flags != null && !(Array.isArray(flags) && flags.every((flag) => typeof flag === "string"))) {
+    return wrong("compatibility_flags in wrangler.jsonc must be a list of names, such as [\"nodejs_compat\"].");
+  }
+  return { config: config as WranglerConfig };
+}
 
 /**
  * The snapshot as the bundler takes it. The bundler runs its own npm
@@ -92,10 +118,14 @@ export const bundlingVersion = 3;
  * the snapshot. And it resolves a Package's exports as if for Node as well as
  * browsers, so a Package that lists a Node build first, as React's server
  * renderer does, would bring in code Workers can't run. Wrangler never uses
- * the `node` condition, so the Packages' package.json files lose it.
+ * the `node` condition, so the Packages' package.json files lose it. It also
+ * reads the app's settings for itself, more strictly than wrangler does and
+ * from other files and other names too, so it's given only the settings they share.
  */
-export function bundlerFiles(snapshot: Snapshot): Record<string, string> {
-  const files = Object.fromEntries(snapshot);
+export function bundlerFiles(snapshot: Snapshot, config: WranglerConfig): Record<string, string> {
+  const { "wrangler.toml": _toml, "wrangler.json": _json, ...files } = Object.fromEntries(snapshot);
+  const { main, compatibility_date, compatibility_flags } = config;
+  files["wrangler.jsonc"] = JSON.stringify({ main, compatibility_date, compatibility_flags });
   if (files["package.json"] !== undefined) files["package.json"] = withoutDependencies(files["package.json"]);
   for (const [path, text] of Object.entries(files)) {
     if (path.startsWith("node_modules/") && path.endsWith("/package.json") && text.includes('"node"')) {
