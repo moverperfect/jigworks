@@ -82,8 +82,8 @@ export async function snapshotFrom(stream: ReadableStream<Uint8Array>): Promise<
   return snapshot;
 }
 
-/** Changes when the same files bundle differently, so a Build's hash does too. 2: no `node` conditions. 3: `NODE_ENV` is `"production"`. 4: the platform's own reading of `wrangler.jsonc`. */
-export const bundlingVersion = 4;
+/** Changes when the same files bundle differently, so a Build's hash does too. 2: no `node` conditions. 3: `NODE_ENV` is `"production"`. 4: the platform's own reading of `wrangler.jsonc`. 5: links in `index.html` are escaped. */
+export const bundlingVersion = 5;
 
 /** What the platform reads in an app's `wrangler.jsonc`. */
 export interface WranglerConfig {
@@ -143,17 +143,24 @@ const nodeBuiltins = new Set(
   ),
 );
 
-/** Bare specifiers a bundle still imports or requires, other than the runtime's own, and relative ones if asked. */
-export function missingImports(code: string, { browser = false, relative = false } = {}): string[] {
-  const specifiers = new Set<string>();
+/**
+ * Bare specifiers a bundle still imports or requires, other than the
+ * runtime's own, and relative ones if asked, each with where in the bundle
+ * its first import is.
+ */
+export function missingImports(code: string, { browser = false, relative = false } = {}): { specifier: string; at: number }[] {
+  const found: { specifier: string; at: number }[] = [];
   try {
     const [imports] = parse(code);
-    for (const { specifier } of imports) if (typeof specifier === "string") specifiers.add(specifier);
+    for (const { specifier, start } of imports) if (typeof specifier === "string") found.push({ specifier, at: start });
   } catch {
     // Not an ES module; only look for requires.
   }
-  for (const match of code.matchAll(/\b__require\(\s*["']([^"']+)["']\s*\)/g)) specifiers.add(match[1]!);
-  return [...specifiers].filter((specifier) => {
+  for (const match of code.matchAll(/\b__require\(\s*["']([^"']+)["']\s*\)/g)) found.push({ specifier: match[1]!, at: match.index });
+  const seen = new Set<string>();
+  return found.filter(({ specifier }) => {
+    if (seen.has(specifier)) return false;
+    seen.add(specifier);
     if (/^(\.|\/)/.test(specifier)) return relative;
     if (/^([a-z][a-z0-9+.-]*:\/\/|data:)/i.test(specifier)) return false;
     if (browser) return true;
@@ -164,20 +171,26 @@ export function missingImports(code: string, { browser = false, relative = false
 
 /** esbuild's errors with their places: Workspace paths, 1-based lines and columns. */
 export function esbuildProblems(error: unknown): BuildProblem[] {
-  const details = (error as { errors?: { text?: string; location?: { file?: string; line?: number; column?: number } }[] })
+  const details = (error as { errors?: { text?: string; location?: { file?: string; line?: number; column?: number; lineText?: string } }[] })
     ?.errors;
   if (!Array.isArray(details) || details.length === 0) return [unplaced(error instanceof Error ? error.message : String(error))];
   return details.map(({ text, location }) =>
     location?.file
       ? {
           message: String(text),
-          // worker-bundler names files `virtual:<path>`, and esbuild counts columns from 0.
+          // worker-bundler names files `virtual:<path>`, and esbuild counts columns in bytes, from 0.
           file: location.file.replace(/^virtual:\/?/, ""),
           line: location.line ?? null,
-          column: location.column === undefined ? null : location.column + 1,
+          column: location.column === undefined ? null : charactersIn(location.lineText ?? "", location.column) + 1,
         }
       : unplaced(String(text)),
   );
+}
+
+/** How many characters the first `bytes` bytes of `text` in UTF-8 are, or `bytes` past its end. */
+function charactersIn(text: string, bytes: number): number {
+  const encoded = new TextEncoder().encode(text);
+  return new TextDecoder().decode(encoded.subarray(0, bytes)).length + Math.max(bytes - encoded.length, 0);
 }
 
 export const unplaced = (message: string): BuildProblem => ({ message, file: null, line: null, column: null });

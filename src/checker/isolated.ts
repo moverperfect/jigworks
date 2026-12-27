@@ -1,4 +1,5 @@
 import checkerWorker from "../generated/checker-worker.txt";
+import { beforeDeadline } from "../apphost";
 import { projectsOf, type CheckResult, type Problem, type Snapshot } from "./index";
 import type { Checker } from "./worker";
 
@@ -18,18 +19,24 @@ const compatibilityDate = "2026-10-01";
  */
 export const checkerId = `checker-${fnv1a(checkerWorker + compatibilityDate)}`;
 
+// The caller holds the Workspace's lock while it checks, so a Checker that
+// never answers mustn't hold it for good.
+const checkTimeoutMs = 60_000;
+
 /**
  * Type-checks a snapshot in a Dynamic Worker rather than the caller's isolate,
  * one call per tsconfig, so no two ts-rust runs share an isolate's memory
  * (ADR 0010). The snapshot should hold only what a Check reads: the
  * Workspace's files, and the Packages' type declarations and package.json
- * files. A crash in the checker comes back as a problem, not a throw.
+ * files. A crash in the checker, or no answer in time, comes back as a
+ * problem, not a throw.
  */
 export async function checkInDynamicWorker(
   loader: WorkerLoader,
   tsRust: WebAssembly.Module,
   snapshot: Snapshot,
   projects = projectsOf(snapshot),
+  timeoutMs = checkTimeoutMs,
 ): Promise<IsolatedCheck> {
   const files = Object.fromEntries(snapshot);
   const worker = loader.get(checkerId, async () => ({
@@ -44,7 +51,9 @@ export async function checkInDynamicWorker(
   let crashed = false;
   for (const project of projects) {
     try {
-      problems.push(...(await checker.check(files, [project])).problems);
+      const checked = await beforeDeadline(checker.check(files, [project]), Date.now() + timeoutMs);
+      if (!checked) throw new Error(`it took more than ${timeoutMs / 1000} seconds.`);
+      problems.push(...checked.problems);
     } catch (error) {
       crashed = true;
       problems.push({

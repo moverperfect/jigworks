@@ -201,8 +201,11 @@ export function describeBuild(report: BuildReport): string {
 }
 
 function describeBuildProblem({ message, file, line, column }: BuildProblem): string {
-  return file === null ? message : `/${file}:${line}:${column}: ${message}`;
+  return file === null ? message : `${placeOf(file, line, column)}: ${message}`;
 }
+
+/** A file, and where in it unless the problem is with all of it. */
+const placeOf = (file: string, line: number | null, column: number | null) => (line === null ? `/${file}` : `/${file}:${line}:${column}`);
 
 const problemsShown = 50;
 
@@ -220,7 +223,7 @@ export function describeCheck(report: CheckReport): string {
 }
 
 function describeProblem(problem: Problem): string {
-  const where = problem.file === null ? problem.project : `/${problem.file}:${problem.line}:${problem.column}`;
+  const where = problem.file === null ? problem.project : placeOf(problem.file, problem.line, problem.column);
   const code = problem.code === 0 ? "" : ` TS${problem.code}`;
   return `${where} ${problem.severity}${code}: ${problem.message}`;
 }

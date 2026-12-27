@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { assetResponse } from "../src/apphost/assets";
 import { build, type Build, type BuildFailure } from "../src/builder";
 import type { BuildReport } from "../src/shared/build-report";
 import type { TestReport } from "../src/shared/test-report";
@@ -245,6 +246,26 @@ export default app;
 
 export { Store } from "./store";
 `;
+
+describe("a link index.html has", () => {
+  it("is read as it's written when a % in it is no escape", async () => {
+    const link = (path: string) => page.replace("/src/client/main.tsx", path);
+    const missing = await failed({ "index.html": link("/src/100%.tsx") });
+    expect(missing.errors).toEqual([expect.objectContaining({ file: "index.html", line: 9, message: expect.stringContaining("/src/100%.tsx") })]);
+    for (const [written, path] of [["100%", "100%"], ["my%20app", "my app"], ["a%23b", "a#b"]]) {
+      const result = await built({ "index.html": link(`/src/${written}.tsx`), [`src/${path}.tsx`]: "document.title = 'x';\n" });
+      const src = /<script type="module" src="([^"]+)"/.exec(String(result.assets["/index.html"]))![1]!;
+      expect(assetResponse(new Request(new URL(src, "https://app.example/")), result)?.status).toBe(200);
+    }
+  });
+});
+
+describe("a file in public/", () => {
+  it("is served at a link with a % that's no escape", async () => {
+    const result = await built({ "index.html": page.replace("/favicon.svg", "/100%.svg"), "public/100%.svg": "<svg/>" });
+    expect(assetResponse(new Request("https://app.example/100%.svg"), result)?.status).toBe(200);
+  });
+});
 
 describe("the Worker + React Template", () => {
   it("makes a Workspace with a clean Check that builds and shows a styled page in the Preview, with storage", async () => {

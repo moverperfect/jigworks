@@ -244,6 +244,12 @@ describe("build", () => {
     const result = await build(project("export default { fetch: () => new Response( };"));
     expect(result).toMatchObject({ ok: false, errors: [{ file: "src/index.ts", line: 1, column: 45 }] });
   });
+
+  it("counts characters, not bytes, up to an error", async () => {
+    const line = 'const a = "é—☕ 👋"; foo(;';
+    const result = await build(project(line));
+    expect(result).toMatchObject({ ok: false, errors: [{ file: "src/index.ts", line: 1, column: line.indexOf(";", 20) + 1 }] });
+  });
 });
 
 describe("Builds in a Dynamic Worker (#87)", () => {

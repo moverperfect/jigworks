@@ -74,14 +74,15 @@ async function readPage(snapshot: Snapshot): Promise<Page> {
     const url = element.getAttribute(attribute) ?? "";
     // Another site's file, or a data: URL.
     if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return;
-    const path = decodeURIComponent(url.split(/[?#]/, 1)[0]!).replace(/^\.?\//, "");
+    const path = decoded(url.split(/[?#]/, 1)[0]!).replace(/^\.?\//, "");
     if (snapshot.has(`public/${path}`)) return;
     if (!snapshot.has(path)) {
       problems.push({ message: `index.html links ${url}, which isn't a Workspace file or in public/`, ...placeOf(source, url, "index.html") });
       return;
     }
     into.push(path);
-    element.setAttribute(attribute, outputPath(path));
+    // Escaped again, so the app host finds it by the name it reads back.
+    element.setAttribute(attribute, encodeURI(outputPath(path)).replace(/[?#]/g, encodeURIComponent));
   };
   const html = await new HTMLRewriter()
     .on('script[type="module"][src]', { element: (element) => relink(element, "src", scripts) })
@@ -89,6 +90,15 @@ async function readPage(snapshot: Snapshot): Promise<Page> {
     .transform(new Response(source))
     .text();
   return { html, scripts, stylesheets, problems };
+}
+
+/** A URL's path with its escapes read, or as it's written when a `%` in it isn't one. */
+function decoded(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }
 
 /** Whether a stylesheet imports Tailwind, itself or through the Workspace's own stylesheets it imports. */
