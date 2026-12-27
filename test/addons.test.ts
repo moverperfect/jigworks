@@ -8,7 +8,7 @@ import type { Workspace } from "../src/workspace";
 import { summaryReply } from "./fixtures/fake-anthropic";
 import { failsOnce, resendAccountAddress, resendKey } from "./fixtures/fake-resend";
 import { call, create, waitFor } from "./helpers/api";
-import { connect, history, runTurn, textOf, toolResults, turnEnd, turnLines } from "./helpers/conversation";
+import { connect, history, runTurn, textOf, toolResults, turnEnd, turnLines, whileLogging } from "./helpers/conversation";
 
 // The Agent adds an add-on with add_addon (ADR 0019). The model is the
 // scripted one in test/fixtures/agent-scripts.ts.
@@ -262,7 +262,10 @@ describe("reminders", () => {
     expect(data.filter((email) => email.subject.startsWith(subject)).map((email) => email.subject)).toEqual([subject, flaky]);
 
     // The failure, and the retry, are in the Preview's logs.
-    const logs = (await preview.previewLogs()).map(({ message }) => message);
+    const logs = await waitFor(
+      async () => (await preview.previewLogs()).map(({ message }) => message),
+      (messages) => messages.some((message) => message.startsWith("Reminder ")),
+    );
     expect(logs).toContainEqual(expect.stringMatching(/^Reminder \S+ wasn't sent\. The email wasn't sent: Resend answered 503 Service Unavailable$/));
     expect(logs).toContainEqual(expect.stringContaining("The alarm of REMINDERS threw Error: 1 reminder wasn't sent, so it'll be tried again."));
     // The later ones still wait.
@@ -279,8 +282,11 @@ describe("a key the Developer saves", () => {
     // A made-up key, saved as the page saves it, which starts the next Turn with the platform's note.
     expect((await call(`/api/workspaces/${workspace.id}/secrets/RESEND_API_KEY`, { method: "PUT", body: { value: "re_made_up" } })).status).toBe(204);
     const from = conversation.frames.length;
-    expect((await call(`/api/workspaces/${workspace.id}/turns`, { method: "POST", body: { secret: "RESEND_API_KEY" } })).status).toBe(202);
-    expect(await turnEnd(conversation, from)).toMatchObject({ status: "completed", restored: false });
+    const ended = await whileLogging(workspace.id, "Resend refused the email", async () => {
+      expect((await call(`/api/workspaces/${workspace.id}/turns`, { method: "POST", body: { secret: "RESEND_API_KEY" } })).status).toBe(202);
+      return turnEnd(conversation, from);
+    });
+    expect(ended).toMatchObject({ status: "completed", restored: false });
     conversation.close();
 
     const messages = await history(workspace.id);
