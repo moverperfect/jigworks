@@ -74,7 +74,7 @@ async function readPage(snapshot: Snapshot): Promise<Page> {
     const url = element.getAttribute(attribute) ?? "";
     // Another site's file, or a data: URL.
     if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return;
-    const path = decodeURIComponent(url.replace(/[?#].*$/, "")).replace(/^\.?\//, "");
+    const path = decodeURIComponent(url.split(/[?#]/, 1)[0]!).replace(/^\.?\//, "");
     if (snapshot.has(`public/${path}`)) return;
     if (!snapshot.has(path)) {
       problems.push({ message: `index.html links ${url}, which isn't a Workspace file or in public/`, ...placeOf(source, url, "index.html") });
@@ -105,6 +105,9 @@ function usesTailwind(path: string, snapshot: Snapshot, visited = new Set<string
   return false;
 }
 
+// How many of a stylesheet's unsupported lines are listed: placing each takes a pass over the stylesheet.
+const mostUnsupported = 20;
+
 /**
  * Compiles a stylesheet with the platform's Tailwind, for the possible class
  * names `found` in the Workspace's files. `@plugin` and `@config` fail at the
@@ -117,8 +120,8 @@ async function compileTailwind(
 ): Promise<{ css: string } | { problems: BuildProblem[]; failure: TailwindFailure }> {
   const unsupported: BuildProblem[] = [];
   const findUnsupported = (file: string, css: string) => {
-    const code = withoutStrings(withoutComments(css));
-    for (const match of code.matchAll(/@(plugin|config)\b/g)) {
+    const code = withoutCommentsOrStrings(css);
+    for (const match of [...code.matchAll(/@(plugin|config)\b/g)].slice(0, mostUnsupported)) {
       unsupported.push({
         message: `@${match[1]} isn't supported: the platform's Tailwind runs without plugins or config files.`,
         ...placeAt(code, match.index, file),
@@ -153,6 +156,10 @@ async function compileTailwind(
 // The files that can hold class names: markup and code, but not
 // stylesheets, Packages, type declarations or docs such as AGENTS.md.
 const scanned = /\.(html?|[cm]?[jt]sx?)$/;
+// Longer than any class name someone would write.
+const longestCandidate = 200;
+// A class name with a quote inside its brackets: what comes before the bracket (captured), then the rest. The repeats go up to `longestCandidate`.
+const bracketed = /(?=\[)(?<=([^\s"'`;{}<>]{0,200}))\[[^\s\]"']{0,200}["'][^\s\]]{0,200}\][^\s"'`;{}<>]{0,200}/g;
 
 /**
  * Everything in the Workspace's files that might be a class name. Tailwind
@@ -168,7 +175,7 @@ function candidates(snapshot: Snapshot): Set<string> {
     // `flex` in HTML's unquoted `class=flex>`.
     for (const separators of [/[\s"'`;{}]+/, /[\s"'`;{}<>=]+/]) {
       for (const token of text.split(separators)) {
-        if (token.length === 0 || token.length > 200) continue;
+        if (token.length === 0 || token.length > longestCandidate) continue;
         found.add(token);
         // Such as `"p-4",` in an array, or `(p-4)` in a call.
         const trimmed = token.replace(/^[(,]+/, "").replace(/[),.:]+$/, "");
@@ -176,9 +183,11 @@ function candidates(snapshot: Snapshot): Set<string> {
       }
     }
     // Arbitrary values with quotes inside, such as `bg-[url('/hero.svg')]`,
-    // which splitting on quotes breaks up.
-    for (const [bracketed] of text.matchAll(/[^\s"'`;{}<>]*\[[^\s\]]*["'][^\s\]]*\][^\s"'`;{}<>]*/g)) {
-      if (bracketed.length <= 200) found.add(bracketed);
+    // which splitting on quotes breaks up. It looks out from each bracket, no
+    // further than a class name goes, so the time it takes is in proportion to
+    // the text, even without spaces, as in a data: URL or a minified script.
+    for (const [fromBracket, before] of text.matchAll(bracketed)) {
+      if (before!.length + fromBracket.length <= longestCandidate) found.add(before! + fromBracket);
     }
   }
   return found;
@@ -190,14 +199,18 @@ function tailwindStylesheet(id: string): string | undefined {
   return part === undefined ? undefined : tailwind.stylesheets[`${part}.css`];
 }
 
+// CSS's comments and strings, whichever starts first. One that's never closed runs to the end, or a string to the end of its line.
+const commentOrString = /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*'?/g;
+const blank = (text: string) => text.replace(/[^\n]/g, " ");
+
 /** CSS with its comments blanked out, keeping every line where it was. */
 function withoutComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+  return css.replace(commentOrString, (found) => (found.startsWith("/*") ? blank(found) : found));
 }
 
-/** CSS with its strings' contents blanked out, such as `content: "@plugin"`. */
-function withoutStrings(css: string): string {
-  return css.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (string) => string[0] + " ".repeat(string.length - 2) + string[0]);
+/** CSS with its comments and its strings blanked out, such as `content: "@plugin"`. */
+function withoutCommentsOrStrings(css: string): string {
+  return css.replace(commentOrString, blank);
 }
 
 function placeAt(text: string, index: number, file: string): Pick<BuildProblem, "file" | "line" | "column"> {
