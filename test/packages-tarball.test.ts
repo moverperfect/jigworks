@@ -11,6 +11,7 @@ const typeflags = {
   "hard-link": "1",
   symlink: "2",
   directory: "5",
+  pax: "x",
   "pax-global": "g",
 };
 
@@ -23,6 +24,8 @@ interface Entry {
   long?: "pax" | "gnu" | "prefix";
   /** Writes the size field in base-256, as tar does for files over 8 GB. */
   base256Size?: boolean;
+  /** The size field, a character a byte, in place of the real size. */
+  sizeField?: string;
 }
 
 /** A gzipped tar archive of the entries. */
@@ -31,7 +34,7 @@ async function tgz(entries: Entry[]): Promise<ArrayBuffer> {
   const add = (fields: HeaderFields, data: Uint8Array) =>
     blocks.push(header({ ...fields, size: data.length }), data, new Uint8Array((512 - (data.length % 512)) % 512));
 
-  for (const { path, type = "file", content = "", long, base256Size } of entries) {
+  for (const { path, type = "file", content = "", long, base256Size, sizeField } of entries) {
     let name = path;
     let prefix = "";
     if (long === "pax") {
@@ -45,7 +48,7 @@ async function tgz(entries: Entry[]): Promise<ArrayBuffer> {
       [prefix, name] = [path.slice(0, cut), path.slice(cut + 1)];
     }
     const data = typeof content === "string" ? encoder.encode(content) : content;
-    add({ name, prefix, type: typeflags[type], base256Size }, data);
+    add({ name, prefix, type: typeflags[type], base256Size, sizeField }, data);
   }
   blocks.push(new Uint8Array(1024));
   const stream = new Blob(blocks).stream().pipeThrough(new CompressionStream("gzip"));
@@ -57,10 +60,11 @@ interface HeaderFields {
   type: string;
   prefix?: string;
   base256Size?: boolean;
+  sizeField?: string;
 }
 
 /** A ustar header block. */
-function header({ name, type, prefix = "", base256Size, size }: HeaderFields & { size: number }): Uint8Array {
+function header({ name, type, prefix = "", base256Size, sizeField, size }: HeaderFields & { size: number }): Uint8Array {
   const block = new Uint8Array(512);
   const put = (offset: number, length: number, value: string) =>
     block.set(encoder.encode(value).subarray(0, length), offset);
@@ -68,7 +72,8 @@ function header({ name, type, prefix = "", base256Size, size }: HeaderFields & {
   put(100, 8, "0000644\0");
   put(108, 8, "0000000\0");
   put(116, 8, "0000000\0");
-  put(124, 12, `${size.toString(8).padStart(11, "0")}\0`);
+  if (sizeField === undefined) put(124, 12, `${size.toString(8).padStart(11, "0")}\0`);
+  else block.set([...sizeField].map((char) => char.charCodeAt(0)), 124);
   if (base256Size) {
     block.fill(0, 124, 136);
     block[124] = 0x80;
@@ -222,6 +227,28 @@ describe("downloadPackage", () => {
     const smaller = await download(entries, { maxFileBytes: 10 });
     expect(smaller.files.size).toBe(0);
     expect(smaller.skipped.map(({ path }) => path)).toEqual(["huge.js", "limit.js"]);
+  });
+
+  it.each(["-1000", "-0000001000", "-1", "abc", "9", "1.5", "\xff".repeat(12)])("throws, naming the tarball, when a file's size field reads %j", async (sizeField) => {
+    await expect(download([{ path: "package/index.js", sizeField }])).rejects.toThrow(`${url} holds a file whose size isn't a whole number of 0 or more`);
+  });
+
+  it("reads a size padded with spaces, and an empty one as 0", async () => {
+    const { files } = await download([
+      { path: "package/index.js", content: "ok", sizeField: "        2 " },
+      { path: "package/empty.js", sizeField: "" },
+    ]);
+    expect(Object.fromEntries(files)).toEqual({ "index.js": "ok", "empty.js": "" });
+  });
+
+  it("takes a PAX header's size over the file's own", async () => {
+    const sized = (size: string): Entry[] => [
+      { path: "PaxHeader", type: "pax", content: paxRecord("size", size) },
+      { path: "package/index.js", content: "ok", sizeField: "0" },
+      { path: "package/next.js", content: "next" },
+    ];
+    expect(Object.fromEntries((await download(sized("2"))).files)).toEqual({ "index.js": "ok", "next.js": "next" });
+    await expect(download(sized("-5"))).rejects.toThrow(`${url} holds a file whose size isn't a whole number of 0 or more`);
   });
 
   it("skips kept-type files that aren't valid UTF-8", async () => {

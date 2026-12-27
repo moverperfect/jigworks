@@ -46,7 +46,7 @@ export async function downloadPackage(
     await cache?.put(key, tarball).catch((error) => logCacheError("put", key, error));
   }
   const tar = await readAll(new Blob([tarball]).stream().pipeThrough(new DecompressionStream("gzip")), maxUnpackedBytes, tarballUrl);
-  return { ...keptFiles(tar, options.maxFileBytes ?? defaultMaxFileBytes), source, tarballBytes: tarball.length };
+  return { ...keptFiles(tar, options.maxFileBytes ?? defaultMaxFileBytes, tarballUrl), source, tarballBytes: tarball.length };
 }
 
 /** The cache's key for a tarball: its URL's host and path, as `registry.npmjs.org/hono/-/hono-4.13.13.tgz`. */
@@ -157,11 +157,11 @@ const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).pa
 
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
-/** The kept-type files in a tar archive, below the package root. */
-function keptFiles(tar: Uint8Array, maxFileBytes: number): Pick<DownloadedPackage, "files" | "skipped"> {
+/** The kept-type files in the tar archive from `url`, below the package root. */
+function keptFiles(tar: Uint8Array, maxFileBytes: number, url: string): Pick<DownloadedPackage, "files" | "skipped"> {
   const files = new Map<string, string>();
   const skipped: DownloadedPackage["skipped"] = [];
-  for (const entry of tarFiles(tar)) {
+  for (const entry of tarFiles(tar, url)) {
     const path = packagePath(entry.path);
     if (!path || !keptSuffixes.some((suffix) => path.endsWith(suffix))) continue;
     if (entry.data.length > maxFileBytes) {
@@ -197,11 +197,13 @@ const headerText = new TextDecoder();
  * The regular files in an uncompressed tar archive, with their full paths.
  * Reads ustar headers, GNU long names and PAX paths. Skips directories, links
  * and every other kind of entry, and stops at the end-of-archive blocks or at
- * an entry cut short.
+ * an entry cut short. Throws on a size that isn't a whole number of 0 or
+ * more, so each entry moves on to the next.
  */
-function* tarFiles(tar: Uint8Array): Generator<{ path: string; data: Uint8Array }> {
-  // A path from a GNU `L` or PAX `x` header, for the entry that follows it.
+function* tarFiles(tar: Uint8Array, url: string): Generator<{ path: string; data: Uint8Array }> {
+  // A path from a GNU `L` or PAX `x` header, and a size from a PAX one, for the entry that follows it.
   let longPath: string | undefined;
+  let paxSize: string | undefined;
   let offset = 0;
   while (offset + blockSize <= tar.length) {
     const header = tar.subarray(offset, offset + blockSize);
@@ -213,15 +215,21 @@ function* tarFiles(tar: Uint8Array): Generator<{ path: string; data: Uint8Array 
       continue;
     }
     const start = offset + blockSize;
-    const size = sizeOf(header.subarray(124, 136));
+    const size = paxSize === undefined ? sizeOf(header.subarray(124, 136)) : wholeNumber(paxSize, 10);
+    paxSize = undefined;
+    // NaN too.
+    if (!(size >= 0)) throw new Error(`${url} holds a file whose size isn't a whole number of 0 or more`);
     if (start + size > tar.length) return;
     const data = tar.subarray(start, start + size);
     offset = start + Math.ceil(size / blockSize) * blockSize;
 
     const type = String.fromCharCode(header[156]!);
     if (type === "L") longPath = cString(data);
-    else if (type === "x") longPath = paxPath(data) ?? longPath;
-    else {
+    else if (type === "x") {
+      const records = paxRecords(data);
+      longPath = records.get("path") ?? longPath;
+      paxSize = records.get("size");
+    } else {
       // Everything else, including PAX `g` global headers, uses up the long path.
       const path = longPath ?? ustarPath(header);
       longPath = undefined;
@@ -237,15 +245,20 @@ function ustarPath(header: Uint8Array): string {
   return prefix ? `${prefix}/${name}` : name;
 }
 
-/** A size field: octal text, or a base-256 number when its first byte's high bit is set. */
+/** A size field: octal text, or a base-256 number when its first byte's high bit is set. NaN if it's neither, or below zero. */
 function sizeOf(field: Uint8Array): number {
+  if (field[0]! >= 0xc0) return NaN;
   if (field[0]! & 0x80) return field.subarray(1).reduce((size, byte) => size * 256 + byte, field[0]! & 0x7f);
-  return Number.parseInt(cString(field), 8) || 0;
+  return wholeNumber(cString(field).trim() || "0", 8);
 }
 
-/** The `path` record of a PAX extended header, whose records read `<bytes> <key>=<value>\n`. */
-function paxPath(data: Uint8Array): string | undefined {
-  let path: string | undefined;
+function wholeNumber(digits: string, radix: 8 | 10): number {
+  return (radix === 8 ? /^[0-7]+$/ : /^[0-9]+$/).test(digits) ? Number.parseInt(digits, radix) : NaN;
+}
+
+/** The records of a PAX extended header, which read `<bytes> <key>=<value>\n`. */
+function paxRecords(data: Uint8Array): Map<string, string> {
+  const records = new Map<string, string>();
   let offset = 0;
   while (offset < data.length) {
     const space = data.indexOf(0x20, offset);
@@ -253,10 +266,11 @@ function paxPath(data: Uint8Array): string | undefined {
     const length = Number.parseInt(headerText.decode(data.subarray(offset, space)), 10);
     if (!(length > space - offset) || offset + length > data.length) break;
     const record = headerText.decode(data.subarray(space + 1, offset + length - 1));
-    if (record.startsWith("path=")) path = record.slice("path=".length);
+    const equals = record.indexOf("=");
+    if (equals !== -1) records.set(record.slice(0, equals), record.slice(equals + 1));
     offset += length;
   }
-  return path;
+  return records;
 }
 
 /** Text up to the first NUL. */
