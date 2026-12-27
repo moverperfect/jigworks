@@ -31,6 +31,11 @@ export class ApiError extends Error {
   get signedOut(): boolean {
     return this.status === 401;
   }
+
+  /** Whether trying again could help: the platform couldn't be reached or failed, rather than refused. */
+  get canRetry(): boolean {
+    return this.status === 0 || this.status >= 500;
+  }
 }
 
 let signedOut = false;

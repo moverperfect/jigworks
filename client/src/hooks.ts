@@ -6,7 +6,7 @@ export type LoadState<T> = { status: "loading" } | { status: "failed"; error: Ap
 export interface Loader<T> {
   state: LoadState<T>;
   retry(): void;
-  /** Loads again, keeping the data on show until the new data arrives. */
+  /** Loads again, keeping the data on show until the new data arrives, or for good if it can't be loaded. */
   reload(): void;
   /** Changes the loaded data in place, such as after creating or deleting something. */
   update(change: (data: T) => T): void;
@@ -24,7 +24,9 @@ export function useLoad<T>(load: () => Promise<T>): Loader<T> {
     if (!attempt.quietly) setState({ status: "loading" });
     latestLoad.current().then(
       (data) => current && setState({ status: "ready", data }),
-      (error: unknown) => current && setState({ status: "failed", error: toApiError(error) }),
+      (error: unknown) => {
+        if (current) setState((old) => (attempt.quietly && old.status === "ready" ? old : { status: "failed", error: toApiError(error) }));
+      },
     );
     return () => {
       current = false;

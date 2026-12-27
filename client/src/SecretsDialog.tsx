@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { listSecrets, removeSecret, setSecret, toApiError, type ApiError, type Secret } from "./api";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorMessage } from "./ErrorMessage";
@@ -12,6 +13,7 @@ import { formatTime } from "./ProblemsPanel";
 export function SecretsDialog({ id, onClose }: { id: string; onClose(): void }) {
   const headingId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const loaded = useLoad(() => listSecrets(id));
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
@@ -31,7 +33,10 @@ export function SecretsDialog({ id, onClose }: { id: string; onClose(): void }) 
     setSaving(true);
     setError(null);
     try {
-      await setSecret(id, name.trim(), value);
+      const added = { name: name.trim(), updatedAt: new Date().toISOString() };
+      await setSecret(id, added.name, value);
+      // On the list even if reading it again fails.
+      loaded.update((list) => [...list.filter((secret) => secret.name !== added.name), added]);
       setName("");
       setValue("");
       loaded.reload();
@@ -46,6 +51,10 @@ export function SecretsDialog({ id, onClose }: { id: string; onClose(): void }) 
     setError(null);
     try {
       await removeSecret(id, secret.name);
+      // Off the list even if reading it again fails.
+      flushSync(() => loaded.update((list) => list.filter(({ name }) => name !== secret.name)));
+      // Its Remove button had focus, and went with it.
+      if (document.activeElement === document.body) heading.current?.focus();
       loaded.reload();
     } catch (caught) {
       setError(toApiError(caught));
@@ -53,66 +62,71 @@ export function SecretsDialog({ id, onClose }: { id: string; onClose(): void }) 
   }
 
   return (
-    <dialog ref={dialog} className="dialog" aria-labelledby={`${headingId}-title`} onClose={onClose}>
-      <div className="form">
-        <h2 id={`${headingId}-title`}>Secrets</h2>
-        <p className="hint">
-          Your app reads each secret from <code>env</code> by its name, in the Preview and the Deployment. The Agent sees
-          only the names. A value is never shown again once saved. To replace one, add it again under its name.
-        </p>
-        {loaded.state.status === "failed" && <ErrorMessage error={loaded.state.error} retry={loaded.retry} inDialog />}
-        {loaded.state.status === "ready" && secrets.length === 0 && <p className="hint">No secrets yet.</p>}
-        {secrets.length > 0 && (
-          <ul className="secret-list" aria-label="Secrets">
-            {secrets.map((secret) => (
-              <li key={secret.name} className="secret">
-                <span className="secret-name">{secret.name}</span>
-                <span className="hint">set {formatTime(secret.updatedAt)}</span>
-                <button type="button" className="button button-small" onClick={() => setRemoving(secret)}>
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+    <>
+      <dialog ref={dialog} className="dialog" aria-labelledby={`${headingId}-title`} onClose={onClose}>
+        <div className="form">
+          <h2 ref={heading} id={`${headingId}-title`} tabIndex={-1}>
+            Secrets
+          </h2>
+          <p className="hint">
+            Your app reads each secret from <code>env</code> by its name, in the Preview and the Deployment. The Agent sees
+            only the names. A value is never shown again once saved. To replace one, add it again under its name.
+          </p>
+          {loaded.state.status === "failed" && <ErrorMessage error={loaded.state.error} retry={loaded.retry} inDialog />}
+          {loaded.state.status === "ready" && secrets.length === 0 && <p className="hint">No secrets yet.</p>}
+          {secrets.length > 0 && (
+            <ul className="secret-list" aria-label="Secrets">
+              {secrets.map((secret) => (
+                <li key={secret.name} className="secret">
+                  <span className="secret-name">{secret.name}</span>
+                  <span className="hint">set {formatTime(secret.updatedAt)}</span>
+                  <button type="button" className="button button-small" onClick={() => setRemoving(secret)}>
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
 
-        <form className="form" onSubmit={save}>
-          <div className="field">
-            <label htmlFor={`${headingId}-name`}>Name</label>
-            <input
-              id={`${headingId}-name`}
-              type="text"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="API_KEY"
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              required
-            />
-          </div>
-          <div className="field">
-            <label htmlFor={`${headingId}-value`}>Value</label>
-            <input
-              id={`${headingId}-value`}
-              type="password"
-              value={value}
-              onChange={(event) => setValue(event.target.value)}
-              autoComplete="off"
-              required
-            />
-          </div>
-          {error && <ErrorMessage error={error} inDialog />}
-          <div className="dialog-actions">
-            <button type="button" className="button" onClick={() => dialog.current?.close()}>
-              Close
-            </button>
-            <button type="submit" className="button button-primary" disabled={saving || !name.trim() || !value}>
-              {saving ? "Saving…" : replacing ? "Replace" : "Add"}
-            </button>
-          </div>
-        </form>
-      </div>
+          <form className="form" onSubmit={save}>
+            <div className="field">
+              <label htmlFor={`${headingId}-name`}>Name</label>
+              <input
+                id={`${headingId}-name`}
+                type="text"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="API_KEY"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor={`${headingId}-value`}>Value</label>
+              <input
+                id={`${headingId}-value`}
+                type="password"
+                value={value}
+                onChange={(event) => setValue(event.target.value)}
+                autoComplete="off"
+                required
+              />
+            </div>
+            {error && <ErrorMessage error={error} inDialog />}
+            <div className="dialog-actions">
+              <button type="button" className="button" onClick={() => dialog.current?.close()}>
+                Close
+              </button>
+              <button type="submit" className="button button-primary" disabled={saving || !name.trim() || !value}>
+                {saving ? "Saving…" : replacing ? "Replace" : "Add"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+      {/* Beside the dialog, not in it: React would pass its close event up, and close both. */}
       {removing && (
         <ConfirmDialog
           title={`Remove ${removing.name}?`}
@@ -123,6 +137,6 @@ export function SecretsDialog({ id, onClose }: { id: string; onClose(): void }) 
           Your app stops getting it in the Preview and the Deployment at once.
         </ConfirmDialog>
       )}
-    </dialog>
+    </>
   );
 }

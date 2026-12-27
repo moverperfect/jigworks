@@ -33,9 +33,6 @@ import { WorkspaceMenu } from "./WorkspaceMenu";
 
 const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
 
-/** Trying again only helps when the platform couldn't be reached or failed, not when it refused. */
-const canRetry = (error: ApiError) => error.status === 0 || error.status >= 500;
-
 /** Below this width the page shows the Conversation and the app one at a time, behind tabs. Matches styles.css. */
 const narrowQuery = "(width < 760px)";
 
@@ -148,12 +145,14 @@ function WorkspaceView({
   const [logsExpanded, setLogsExpanded] = useState(true);
   const logsToggle = useRef<HTMLButtonElement>(null);
 
-  // Another tab may have built or published meanwhile, so look again when the page comes back into view.
+  // Another tab may have built or published meanwhile, or a read may have failed while the platform couldn't be
+  // reached, so look again when the page comes back into view.
   const pageVisible = usePageVisible();
   const wasVisible = useRef(pageVisible);
   const onPageShown = useEffectEvent(() => {
     deployment.reload();
     preview.refreshInfo();
+    files.reload();
   });
   useEffect(() => {
     if (pageVisible && !wasVisible.current) onPageShown();
@@ -172,7 +171,9 @@ function WorkspaceView({
   const findName = useEffectEvent(lookForName);
   const onTurnEnd = useEffectEvent(() => {
     waitingForBuild.current = { goodHash: preview.goodHash };
-    files.reload();
+    // An empty list is from before the app started, so if this read fails, it isn't one to keep.
+    if (files.state.status === "ready" && files.state.data.length === 0) files.retry();
+    else files.reload();
     void file.reload();
     // The stored reports are the Turn's own Check and Build, unless either didn't run.
     // A Build always follows a Check, so a missing Build runs both. Before the app
@@ -483,7 +484,7 @@ function CodeView({
             <div className="editor-message">
               <ErrorMessage
                 error={opened.error}
-                retry={canRetry(opened.error) ? () => void file.open(opened.path) : undefined}
+                retry={opened.error.canRetry ? () => void file.open(opened.path) : undefined}
               />
             </div>
           )}
