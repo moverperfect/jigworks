@@ -40,6 +40,10 @@ const envApp = `export default {
       console.log("the key is", env.API_KEY);
       return new Response("logged");
     }
+    if (name === "cookies") {
+      const start = String(env.API_KEY).slice(0, 6);
+      return new Response(null, { headers: [["Set-Cookie", "__Host-b=2; Path=/; Secure; Comment=" + start], ["Set-Cookie", "__Host-c=3; Path=/; Secure"]] });
+    }
     return new Response(String(env[name] ?? "(none)"));
   },
 };
@@ -347,6 +351,9 @@ describe("the Agent and secrets", () => {
     await setSecret(workspace.id, "API_KEY", "a-long-secret-value");
     const agent = env.WORKSPACES.getByName(workspace.id);
     expect((await agent.requestPreview({ method: "GET", path: "/API_KEY" })).body).toBe("[secret API_KEY]");
+    // Each cookie by itself, so the start of a value at the end of the first is hidden too.
+    const { headers } = await agent.requestPreview({ method: "GET", path: "/cookies" });
+    expect(headers["set-cookie"]).toBe("__Host-b=2; Path=/; Secure; Comment=\n__Host-c=3; Path=/; Secure");
     expect((await agent.requestPreview({ method: "GET", path: "/log" })).body).toBe("logged");
     let logs: { message: string }[] = [];
     for (let attempt = 0; attempt < 50 && logs.length === 0; attempt++) {

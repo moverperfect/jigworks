@@ -342,6 +342,22 @@ describe("the Preview", () => {
     expect(silent).toMatchObject({ status: 504, truncated: false });
   });
 
+  it("gives the Agent every cookie an answer sets, and logs an app that can't start", async () => {
+    const workspace = await create("Preview Cookies");
+    const agent = env.WORKSPACES.getByName(workspace.id);
+    const save = (text: string) => call(`/api/workspaces/${workspace.id}/files/src/index.ts`, { method: "PUT", text });
+    await save('export default { fetch: () => new Response("hi", { headers: [["Set-Cookie", "__Host-a=1; Path=/; Secure"], ["Set-Cookie", "__Host-b=2; Path=/; Secure"]] }) };\n');
+    await build(workspace.id);
+    const { headers } = await agent.requestPreview({ method: "GET", path: "/" });
+    expect(headers["set-cookie"]).toBe("__Host-a=1; Path=/; Secure\n__Host-b=2; Path=/; Secure");
+
+    await save('throw new Error("no start");\nexport default { fetch: () => new Response("hi") };\n');
+    await build(workspace.id);
+    expect((await agent.requestPreview({ method: "GET", path: "/" })).status).toBe(500);
+    await scheduler.wait(500);
+    expect(await agent.previewLogs()).toEqual([expect.objectContaining({ level: "exception", message: expect.stringContaining("no start") })]);
+  });
+
   it("lets the Agent send the Preview requests", async () => {
     const workspace = await create("Preview Tools");
     const before = await env.WORKSPACES.getByName(workspace.id).requestPreview({ method: "GET", path: "/" });

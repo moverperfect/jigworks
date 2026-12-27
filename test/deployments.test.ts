@@ -283,8 +283,9 @@ describe("a Deployment", () => {
     expect(response.status).toBe(500);
     expect(await response.text()).toBe("This app ran into a problem.");
     const host = env.APP_HOSTS.getByName(labelOf(new URL(url).hostname));
-    const logs = await waitFor(() => host.logs("deployment"), (lines) => lines.length > 0);
-    expect(logs[0]).toMatchObject({ level: "exception", message: "Error: the list is missing" });
+    // Once, though the app's tail reports it too, a moment later.
+    await scheduler.wait(500);
+    expect(await host.logs("deployment")).toEqual([expect.objectContaining({ level: "exception", message: "Error: the list is missing" })]);
     // The Preview is for its Developer and the Agent, who need the error.
     expect(await env.WORKSPACES.getByName(workspace.id).requestPreview({ method: "GET", path: "/" })).toMatchObject({
       status: 500,

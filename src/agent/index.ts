@@ -471,7 +471,9 @@ export function agentTools(workspace: {
       }),
       execute: async ({ method, path, headers, body }) => {
         const response = await workspace.requestPreview({ method: method.toUpperCase(), path, headers, body });
-        const headerLines = Object.entries(response.headers).map(([name, value]) => `${name}: ${value}`).join("\n");
+        const headerLines = Object.entries(response.headers)
+          .flatMap(([name, value]) => value.split("\n").map((line) => `${name}: ${line}`))
+          .join("\n");
         const cut = response.truncated ? "\n[The body was cut short.]" : "";
         return `${response.status}\n${headerLines}\n\n${response.body}${cut}`;
       },
