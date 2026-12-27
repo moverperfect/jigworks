@@ -2,7 +2,7 @@
 // src/generated/tailwind.txt: JSON of { version, stylesheets: { [name]: css } },
 // where the name is the file's name in the tailwindcss package, such as
 // "index.css". The Build serves them for `@import "tailwindcss"` and its parts.
-// tailwind.txt.map names the files they came from, for scripts/write-notice.mjs.
+// tailwind.txt.map names the files they came from, for scripts/write-third-party-licences.mjs.
 // usage: node scripts/pack-tailwind.mjs
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";

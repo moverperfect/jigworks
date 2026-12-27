@@ -4,7 +4,7 @@
 // module is passed separately, as `ts_rust.wasm` (ADR 0010). The bundle's
 // first line records the module's SHA-256, so the bundle, and the Dynamic
 // Worker ID made from it, change whenever ts-rust does. Its source map, beside
-// it, is for scripts/write-notice.mjs.
+// it, is for scripts/write-third-party-licences.mjs.
 // usage: node scripts/pack-checker.mjs
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
