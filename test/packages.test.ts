@@ -2,10 +2,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { Packages, type PackageStatus } from "../src/packages";
+import { Packages } from "../src/packages";
 import { registryClient, type Registry } from "../src/packages/registry";
 import { cacheKey } from "../src/packages/tarball";
 import { templateHono } from "./fixtures/template-packages";
+import type { PackageStatus } from "../src/shared/check-report";
 import { call, create } from "./helpers/api";
 import { sha512, tgz, type Entry } from "./helpers/tgz";
 

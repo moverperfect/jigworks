@@ -1,54 +1,35 @@
 import { runTsc, type Diagnostic } from "ts-rust-wasm/core";
+import type { Snapshot } from "../builder/bundling";
 import type { Problem } from "../shared/check-report";
 import { parseJsonc } from "../shared/jsonc";
 import { checkerFiles } from "./files";
-
-export type { Problem };
-
-/** A Workspace's files and Packages: path relative to the Workspace root, to text. */
-export type Snapshot = ReadonlyMap<string, string>;
-
-export interface CheckResult {
-  problems: Problem[];
-  /** The tsconfig files that were checked, in order. */
-  projects: string[];
-}
 
 const root = "/workspace";
 const severities = ["warning", "error", "suggestion", "message"] as const;
 
 /**
- * Type-checks a snapshot with ts-rust. A root `tsconfig.json` with
- * `"files": []` and `references` (the solution style) checks each referenced
- * project in turn; otherwise the root project is checked. A crash in the
- * checker (a trap, or running out of stack or memory) throws.
+ * Type-checks the project of one tsconfig, `project`, with ts-rust. A crash in
+ * the checker (a trap, or running out of stack or memory) throws.
  */
-export function check(
-  snapshot: Snapshot,
-  module: WebAssembly.Module,
-  options: { projects?: string[] } = {},
-): CheckResult {
+export function check(snapshot: Snapshot, module: WebAssembly.Module, project: string): Problem[] {
   const files = new Map<string, string>();
   for (const [path, text] of snapshot) files.set(`${root}/${path}`, text);
-  const fs = checkerFiles(files);
-
-  const projects = options.projects ?? projectsOf(snapshot);
-  const problems: Problem[] = [];
-  for (const project of projects) {
-    const { diagnostics = [] } = runTsc(module, {
-      // One checker: ts-rust starts four by default, each working out the types it
-      // needs for itself, which only helps when they run on threads of their own.
-      args: ["-p", `${root}/${project}`, "--noEmit", "--checkers", "1"],
-      cwd: root,
-      fs,
-      diagnosticsJson: true,
-    });
-    for (const diagnostic of diagnostics) problems.push(toProblem(diagnostic, project));
-  }
-  return { problems, projects };
+  const { diagnostics = [] } = runTsc(module, {
+    // One checker: ts-rust starts four by default, each working out the types it
+    // needs for itself, which only helps when they run on threads of their own.
+    args: ["-p", `${root}/${project}`, "--noEmit", "--checkers", "1"],
+    cwd: root,
+    fs: checkerFiles(files),
+    diagnosticsJson: true,
+  });
+  return diagnostics.map((diagnostic) => toProblem(diagnostic, project));
 }
 
-/** The tsconfig files a Check of this snapshot covers. */
+/**
+ * The tsconfig files a Check of this snapshot covers: each project a root
+ * `tsconfig.json` with `"files": []` references (the solution style), or
+ * otherwise the root project.
+ */
 export function projectsOf(snapshot: Snapshot): string[] {
   const config = parseJsonc(snapshot.get("tsconfig.json") ?? "") as
     | { files?: unknown[]; references?: unknown }

@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkInDynamicWorker } from "../src/checker/isolated";
 import { Packages } from "../src/packages";
 import type { Registry } from "../src/packages/registry";
-import type { CheckReport } from "../src/workspace";
 import { templateHono } from "./fixtures/template-packages";
+import type { CheckReport } from "../src/shared/check-report";
 import { call, create, save } from "./helpers/api";
 
 // The Workspace page's files and Checks, through the platform's API. Checks
@@ -106,7 +106,8 @@ describe("Checks", () => {
 
   it("stops waiting for a checker that never answers, and says so for each project", async () => {
     const silent = { get: () => ({ getEntrypoint: () => ({ check: () => new Promise(() => {}) }) }) } as unknown as WorkerLoader;
-    const { problems } = await checkInDynamicWorker(silent, {} as WebAssembly.Module, new Map(), ["a.json", "b.json"], 100);
+    const twoProjects = new Map([["tsconfig.json", '{ "files": [], "references": [{ "path": "a.json" }, { "path": "b.json" }] }']]);
+    const { problems } = await checkInDynamicWorker(silent, twoProjects, 100);
     expect(problems.map(({ message }) => message)).toEqual([
       "The Check of a.json crashed: it took more than 0.1 seconds.",
       "The Check of b.json crashed: it took more than 0.1 seconds.",

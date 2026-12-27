@@ -4,7 +4,7 @@ import { assetResponse } from "../src/apphost/assets";
 import { build, type Build, type BuildFailure } from "../src/builder";
 import type { BuildReport } from "../src/shared/build-report";
 import type { TestReport } from "../src/shared/test-report";
-import type { CheckReport } from "../src/workspace";
+import type { CheckReport } from "../src/shared/check-report";
 import { registryPackages } from "./fixtures/registry-data";
 import { call, create } from "./helpers/api";
 

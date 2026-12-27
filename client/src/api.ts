@@ -4,19 +4,7 @@ import type { CheckReport } from "../../src/shared/check-report.ts";
 import type { Deployment } from "../../src/shared/deployment.ts";
 import type { Secret } from "../../src/shared/secret.ts";
 import type { TestReport } from "../../src/shared/test-report.ts";
-
-export interface Workspace {
-  id: string;
-  name: string;
-  /** The Template's id, or null until the Agent starts the app. */
-  template: string | null;
-  /** ISO 8601. */
-  createdAt: string;
-  /** When a Turn, or the Developer's own save, last changed the app. ISO 8601. */
-  changedAt: string;
-  /** When the app was last published, or null if it never has been. ISO 8601. */
-  publishedAt: string | null;
-}
+import type { WorkspaceRecord as Workspace } from "../../src/shared/workspace.ts";
 
 /** A failed API call. `status` is 0 when the platform couldn't be reached at all. */
 export class ApiError extends Error {
@@ -220,6 +208,8 @@ export function previewTabUrl(host: string, to: string): string {
 export type { AppLogEntry, Deployment };
 
 export type { Secret };
+
+export type { Workspace };
 
 export async function listSecrets(id: string): Promise<Secret[]> {
   const { secrets } = await request<{ secrets: Secret[] }>("GET", `${workspaceApiPath(id)}/secrets`);

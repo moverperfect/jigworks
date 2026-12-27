@@ -7,8 +7,6 @@ import { longestSecret, maxSecrets, secretProblem, withoutSecrets } from "./secr
 import type { Secret } from "../shared/secret";
 import type { AppLogEntry, Slot } from "../shared/app-logs";
 
-export type { AppLogEntry, Slot };
-
 /** Where a Preview sign-in link opens: the Preview pane's frame, or a tab of its own. */
 export type SignInDestination = "iframe" | "document";
 
@@ -297,7 +295,6 @@ export class AppHost extends DurableObject<Env> {
     const url = new URL(request.url);
     const slot = slotOf(url.hostname);
     if (this.workspaceId() === null) return new Response("There's no app here.", { status: 404 });
-    // The platform Worker has checked Access for the Deployment.
     if (slot === "deployment") return refuseOtherApps(request, url) ?? this.serve(request, slot, false);
 
     if (url.pathname === signInPath) return this.signInWithLink(request, url);
@@ -888,8 +885,6 @@ export class AppHost extends DurableObject<Env> {
     }
   }
 
-
-
   private async receiveBrowserErrors(request: Request): Promise<Response> {
     if (request.method !== "POST") return new Response(null, { status: 405 });
     const text = (await request.text()).slice(0, logLineLength * 2);
@@ -1116,13 +1111,9 @@ function partitioned(cookie: string): string {
 
 /** The Preview's session cookie a request carries, if any, unchecked. */
 export function sessionCookieOf(request: Request): string | null {
-  return cookieValue(request.headers.get("Cookie"), sessionCookie);
-}
-
-function cookieValue(header: string | null, name: string): string | null {
-  for (const part of (header ?? "").split(";")) {
+  for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
     const [key, ...value] = part.trim().split("=");
-    if (key === name) return value.join("=");
+    if (key === sessionCookie) return value.join("=");
   }
   return null;
 }

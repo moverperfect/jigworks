@@ -102,7 +102,9 @@ export function wranglerConfig(snapshot: Snapshot): { config: WranglerConfig; pr
   const wrong = (message: string) => ({ problem: { message, ...inWrangler } });
   if (config === undefined) return wrong("wrangler.jsonc isn't valid JSON.");
   if (config === null || typeof config !== "object" || Array.isArray(config)) return wrong("wrangler.jsonc isn't a JSON object.");
-  const { compatibility_date: date, compatibility_flags: flags } = config as Record<string, unknown>;
+  const { main, compatibility_date: date, compatibility_flags: flags } = config as Record<string, unknown>;
+  // worker-bundler hands a Python Worker's files back as they are.
+  if (typeof main === "string" && main.endsWith(".py")) return wrong("main in wrangler.jsonc must be a JavaScript or TypeScript file.");
   if (date != null && typeof date !== "string") return wrong("compatibility_date in wrangler.jsonc must be a date in quotes, such as \"2026-10-01\".");
   if (flags != null && !(Array.isArray(flags) && flags.every((flag) => typeof flag === "string"))) {
     return wrong("compatibility_flags in wrangler.jsonc must be a list of names, such as [\"nodejs_compat\"].");

@@ -3,7 +3,7 @@ import client from "../client/package.json" with { type: "json" };
 import { instructions } from "../src/agent";
 import { alarmRetries } from "../src/apphost/app-data";
 import { parseJsonc } from "../src/shared/jsonc";
-import { addonWithNeeds, getTemplate, listTemplates } from "../src/templates";
+import { addonWithNeeds, getTemplate, listAddons, listTemplates } from "../src/templates";
 import { hasAddon, pack, type AddonManifest, type AddonSource, type TemplateSource } from "../src/templates/pack";
 import workerReact from "../templates/worker-react/package.json" with { type: "json" };
 import wranglerConfig from "../wrangler.jsonc?raw";
@@ -41,7 +41,7 @@ describe("packing", () => {
 
   it("fails when an add-on needs one that isn't there", () => {
     expect(() => pack({}, { email: addon({ needs: ["storage"] }) })).toThrow(
-      "The email add-on needs the add-on storage, but there's no addons/storage.",
+      "The email add-on names the add-on storage, but there's no addons/storage.",
     );
   });
 
@@ -239,4 +239,24 @@ it.each([
   ["the Worker + React Template", workerReact],
 ])("%s has react and react-dom at one version", (_, { dependencies }) => {
   expect(dependencies["react-dom"]).toBe(dependencies.react);
+});
+
+describe("what the Agent chooses from", () => {
+  it("lists the Worker Template, then the Worker + React Template", () => {
+    expect(listTemplates()).toEqual([
+      expect.objectContaining({ id: "worker", name: "Worker" }),
+      expect.objectContaining({ id: "worker-react", name: "Worker + React" }),
+    ]);
+  });
+
+  it("lists the add-ons, each with what it needs to choose one", () => {
+    expect(listAddons()).toContainEqual({
+      id: "storage",
+      name: "Storage",
+      description: expect.stringContaining("typed store of records"),
+      fits: expect.stringContaining("started from the Worker Template has to remember things"),
+    });
+    const given = expect.stringMatching(/\S/);
+    for (const addon of listAddons()) expect(addon).toEqual({ id: given, name: given, description: given, fits: given });
+  });
 });

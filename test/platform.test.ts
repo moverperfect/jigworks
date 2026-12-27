@@ -1,8 +1,8 @@
 import { env, exports } from "cloudflare:workers";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import type { WorkspaceRecord } from "../src/developer";
 import { templateHono } from "./fixtures/template-packages";
+import type { WorkspaceRecord } from "../src/shared/workspace";
 import { accessToken, testAccess } from "./helpers/access";
 import { call, create } from "./helpers/api";
 
@@ -110,29 +110,6 @@ describe("Requests from elsewhere", () => {
     const response = await call("/api/me", { origin: null, site: "none" });
     expect(response.status).toBe(200);
     await response.text();
-  });
-});
-
-describe("Templates", () => {
-  it("lists the Worker Template, then the Worker + React Template", async () => {
-    const { templates } = await (await call("/api/templates")).json<{ templates: { id: string }[] }>();
-    expect(templates).toEqual([
-      expect.objectContaining({ id: "worker", name: "Worker" }),
-      expect.objectContaining({ id: "worker-react", name: "Worker + React" }),
-    ]);
-  });
-
-  it("lists the add-ons, with when each fits", async () => {
-    const { addons } = await (await call("/api/addons")).json<{ addons: unknown[] }>();
-    expect(addons).toContainEqual({
-      id: "storage",
-      name: "Storage",
-      description: expect.stringContaining("typed store of records"),
-      fits: expect.stringContaining("started from the Worker Template has to remember things"),
-    });
-    // Each add-on, whichever there are, gives the Agent what it needs to choose it.
-    const given = expect.stringMatching(/\S/);
-    for (const addon of addons) expect(addon).toEqual({ id: given, name: given, description: given, fits: given });
   });
 });
 

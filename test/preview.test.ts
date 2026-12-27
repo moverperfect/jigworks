@@ -1,7 +1,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { browserErrorsPath, sessionCookie, signInPath, type AppLogEntry } from "../src/apphost";
+import { browserErrorsPath, sessionCookie, signInPath } from "../src/apphost";
+import type { AppLogEntry } from "../src/shared/app-logs";
 import type { BuildReport } from "../src/shared/build-report";
 import { parseJsonc } from "../src/shared/jsonc";
 import wranglerConfig from "../wrangler.jsonc?raw";

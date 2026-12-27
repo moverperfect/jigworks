@@ -44,6 +44,7 @@ describe("build", () => {
     ['["src/index.ts"]', "wrangler.jsonc isn't a JSON object."],
     ["null", "wrangler.jsonc isn't a JSON object."],
     ['{ "compatibility_flags": "nodejs_compat" }', 'compatibility_flags in wrangler.jsonc must be a list of names, such as ["nodejs_compat"].'],
+    ['{ "main": "src/main.py" }', "main in wrangler.jsonc must be a JavaScript or TypeScript file."],
     ['{ "compatibility_date": 20261001 }', 'compatibility_date in wrangler.jsonc must be a date in quotes, such as "2026-10-01".'],
   ])("fails when wrangler.jsonc is %j, saying why, and so do the tests", async (text, message) => {
     const files = project('export default { fetch: () => new Response("hi") };').set("wrangler.jsonc", text);
@@ -292,12 +293,11 @@ describe("Builds in a Dynamic Worker (#87)", () => {
     files.set("node_modules/split/package.json", JSON.stringify({ name: "split", exports: { ".": "./index.js" } }));
     files.set("node_modules/split/index.js", 'export const where = "here";\n');
     files.set("node_modules/split/index.d.ts", "export declare const where: string;\n");
-    const { result, cached, wasmMemoryBytes, receivingMs } = await isolatedBuilder(env.LOADER).build(filesOf(files));
+    const { result, cached, wasmMemoryBytes } = await isolatedBuilder(env.LOADER).build(filesOf(files));
     expect(cached).toBe(false);
     expect(result).toEqual(await build(files));
     expect(result.hash).toBe(await hashAtOnce(files));
     expect(wasmMemoryBytes.esbuild).toBeGreaterThan(0);
-    expect(receivingMs).toBeGreaterThanOrEqual(0);
   });
 
   it("names files apart that a NUL character would make read the same", async () => {
@@ -318,7 +318,6 @@ describe("Builds in a Dynamic Worker (#87)", () => {
     const builder = cachingBuilder(async (_, hash) => ({
       result: { ok: false, hash, errors: [], warnings: [], missingPackages: [] },
       wasmMemoryBytes: {},
-      receivingMs: null,
     }));
     const first = await builder.build(source(files), "one");
     expect(reads).toBe(files.size);
@@ -367,7 +366,7 @@ describe("Builds in a Dynamic Worker (#87)", () => {
       made++;
       const failure = failures.shift();
       if (failure) throw failure;
-      return { result: { ok: false, hash, errors: [], warnings: [], missingPackages: [] }, wasmMemoryBytes: {}, receivingMs: null };
+      return { result: { ok: false, hash, errors: [], warnings: [], missingPackages: [] }, wasmMemoryBytes: {} };
     });
     expect((await builder.build(filesOf(project("export {};\n")))).result).toMatchObject({ errors: [] });
     expect(made).toBe(2);
@@ -384,13 +383,13 @@ describe("Builds in a Dynamic Worker (#87)", () => {
     let made = 0;
     const builder = cachingBuilder(async (_, hash) => {
       made++;
-      return { result: { ok: false, hash, errors: [], warnings: [], missingPackages: [] }, wasmMemoryBytes: { esbuild: 1 }, receivingMs: 1 };
+      return { result: { ok: false, hash, errors: [], warnings: [], missingPackages: [] }, wasmMemoryBytes: { esbuild: 1 } };
     });
     const [one, two] = [filesOf(project("export {};\n")), filesOf(project("export { a };\n"))];
     const first = await builder.build(one);
     expect(await builder.build(two)).toMatchObject({ cached: false });
     // Going back and forth between two versions.
-    expect(await builder.build(one)).toMatchObject({ cached: true, result: { hash: first.result.hash }, wasmMemoryBytes: {}, receivingMs: null });
+    expect(await builder.build(one)).toMatchObject({ cached: true, result: { hash: first.result.hash }, wasmMemoryBytes: {} });
     expect(await builder.build(two)).toMatchObject({ cached: true });
     expect(made).toBe(2);
   });

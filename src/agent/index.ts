@@ -9,7 +9,7 @@ import { isWarning, type AppLogEntry } from "../shared/app-logs";
 import type { BuildProblem, BuildReport } from "../shared/build-report";
 import type { CheckReport, PackageStatus, Problem } from "../shared/check-report";
 import { askingTools, maxRetries, type LastTurn, type MessageMetadata } from "../shared/conversation";
-import { failuresOf, testFailures, type TestCounts, type TestReport } from "../shared/test-report";
+import { countTests, failuresOf, testFailures, type TestCounts, type TestReport } from "../shared/test-report";
 import { addonHeading, listAddons, listTemplates } from "../templates";
 import type { AddonsAdded, Workspace } from "../workspace";
 
@@ -211,10 +211,7 @@ const problemsShown = 50;
 
 /** A Check report as text for the Agent: the Packages' state, then each problem. */
 export function describeCheck(report: CheckReport): string {
-  const lines: string[] = [];
-  const { packages } = report;
-  if (packages.state === "failed") lines.push(`The Packages couldn't be installed: ${packages.error ?? "no reason was given."}`);
-  for (const warning of packages.warnings) lines.push(`Package warning: ${warning}`);
+  const lines = describeInstall(report.packages);
   const total = Object.values(report.counts).reduce((sum, count) => sum + count, 0);
   if (total === 0) lines.push("The Check found no problems.");
   for (const problem of report.problems.slice(0, problemsShown)) lines.push(describeProblem(problem));
@@ -248,10 +245,9 @@ export function describeTests(report: TestReport, requested?: string[]): string 
   if (report.files.length === 0) return [...lines, "There are no test files to run."].join("\n");
   let shown = 0;
   for (const file of report.files) {
-    const counts = countBy(file.tests.map(({ state }) => state));
     const failures = failuresOf(file);
     const outside = file.errors.length > 0 ? `, and ${plural(file.errors.length, "error")} outside tests` : "";
-    lines.push(`/${file.file}: ${describeCounts(counts)}${outside}.`);
+    lines.push(`/${file.file}: ${describeCounts(countTests([file]))}${outside}.`);
     for (const { test, failure } of failures) {
       if (shown++ >= failuresShown) continue;
       const where = failure.file === null ? "" : ` (at /${failure.file}:${failure.line}:${failure.column})`;
@@ -271,14 +267,8 @@ export function describeTests(report: TestReport, requested?: string[]): string 
 }
 
 /** For example "3 passed, 1 failed, 2 skipped or to do". */
-function describeCounts({ passed = 0, failed = 0, skipped = 0, todo = 0 }: Partial<TestCounts>): string {
+function describeCounts({ passed, failed, skipped, todo }: TestCounts): string {
   return `${passed} passed, ${failed} failed${skipped + todo > 0 ? `, ${skipped + todo} skipped or to do` : ""}`;
-}
-
-function countBy<T extends string>(values: T[]): Partial<Record<T, number>> {
-  const counts: Partial<Record<T, number>> = {};
-  for (const value of values) counts[value] = (counts[value] ?? 0) + 1;
-  return counts;
 }
 
 /** The Agent's own tools. Think adds its file tools and bash. */
@@ -625,13 +615,6 @@ export async function summarise(
   messages: { role: string; parts: { type: string; text?: string }[] }[],
   model: LanguageModel,
 ): Promise<string> {
-  return (await generateText({ model, ...summaryPrompt(messages) })).text;
-}
-
-/** The prompt for the summary, keeping the newest text if it's long. */
-function summaryPrompt(
-  messages: { role: string; parts: { type: string; text?: string }[] }[],
-): { system: string; prompt: string } {
   const transcript = messages
     .map((message) => {
       const text = message.parts
@@ -645,7 +628,8 @@ function summaryPrompt(
       return `${message.role === "user" ? "Developer or platform" : "Agent"}: ${text}`;
     })
     .join("\n\n");
-  return { system: summaryInstructions, prompt: transcript.slice(-200_000) };
+  // The newest text, if it's long.
+  return (await generateText({ model, system: summaryInstructions, prompt: transcript.slice(-200_000) })).text;
 }
 
 function plural(count: number, noun: string): string {

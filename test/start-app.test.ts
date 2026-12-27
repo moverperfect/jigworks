@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import type { WorkspaceRecord } from "../src/developer";
+import type { WorkspaceRecord } from "../src/shared/workspace";
 import { maxRetries } from "../src/shared/conversation";
 import { testAccess } from "./helpers/access";
 import { call, create, createFromMessage } from "./helpers/api";

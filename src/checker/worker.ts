@@ -5,11 +5,12 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 // Supplied by the host, as a wasm module, when it loads this Worker.
 import tsRust from "./ts_rust.wasm";
-import { check, type CheckResult } from "./index";
+import type { Problem } from "../shared/check-report";
+import { check } from "./index";
 
 export class Checker extends WorkerEntrypoint {
-  check(files: Record<string, string>, projects?: string[]): CheckResult {
-    return check(new Map(Object.entries(files)), tsRust, projects ? { projects } : {});
+  check(files: Record<string, string>, project: string): Problem[] {
+    return check(new Map(Object.entries(files)), tsRust, project);
   }
 }
 

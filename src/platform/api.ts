@@ -1,18 +1,18 @@
 import { zipSync } from "fflate";
 import { Hono, type Context } from "hono";
+import type { WorkspaceRecord } from "../shared/workspace";
 import { isHidden, isPackagePath, maxFileBytes, normalisePath } from "../files";
 import { newAppName, validateWorkspaceName } from "../shared/workspace-name";
-import { getTemplate, listAddons, listTemplates } from "../templates";
+import { getTemplate } from "../templates";
 
-export type Platform = { Bindings: Env; Variables: { email: string } };
+/** `record` is the Workspace the path names, set for the routes under it. */
+export type Platform = { Bindings: Env; Variables: { email: string; record: WorkspaceRecord } };
 
 /** The JSON API behind the platform's pages, at /api. The request gate has already let the request in. */
 export const api = new Hono<Platform>();
 
 const developer = (c: Context<Platform>) => c.env.DEVELOPERS.getByName(c.get("email"));
-const workspace = (c: Context<Platform>, id: string) => c.env.WORKSPACES.getByName(id);
-/** The signed-in Developer's Workspace named in the path, or null if they have none by that ID. */
-const ownWorkspace = (c: Context<Platform>) => developer(c).get(c.req.param("id") ?? "");
+const workspace = (c: Context<Platform>) => c.env.WORKSPACES.getByName(c.get("record").id);
 const noSuchWorkspace = (c: Context<Platform>) => c.json({ error: "There's no such Workspace." }, 404);
 // Well inside the 2 MB a message can take where it's stored, at up to 3 bytes a character.
 const maxMessageLength = 200_000;
@@ -20,10 +20,6 @@ const messageTooLong = (c: Context<Platform>) =>
   c.json({ error: `Your message is too long. Keep it to ${maxMessageLength.toLocaleString("en-GB")} characters.` }, 413);
 
 api.get("/me", (c) => c.json({ email: c.get("email") }));
-
-api.get("/templates", (c) => c.json({ templates: listTemplates() }));
-
-api.get("/addons", (c) => c.json({ addons: listAddons() }));
 
 api.get("/workspaces", async (c) => c.json({ workspaces: await developer(c).list() }));
 
@@ -51,7 +47,7 @@ api.post("/workspaces", async (c) => {
   // Listed before it's filled, so a Workspace left half-made by a failure can
   // still be seen and deleted.
   const record = await developer(c).add({ id: crypto.randomUUID(), name: name.trim(), template, createdAt: new Date().toISOString() });
-  const created = workspace(c, record.id);
+  const created = c.env.WORKSPACES.getByName(record.id);
   await created.initialise(c.get("email"), record.template ? { template: record.template, name: record.name } : undefined);
   if (message !== null) {
     const turn = await created.startTurn(message, c.get("email"));
@@ -60,10 +56,15 @@ api.post("/workspaces", async (c) => {
   return c.json({ workspace: record }, 201);
 });
 
-api.get("/workspaces/:id", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json({ workspace: record }) : noSuchWorkspace(c);
+// Every route under a Workspace is only for the Developer whose list it's on.
+api.use("/workspaces/:id/*", async (c, next) => {
+  const record = await developer(c).get(c.req.param("id"));
+  if (!record) return noSuchWorkspace(c);
+  c.set("record", record);
+  await next();
 });
+
+api.get("/workspaces/:id", (c) => c.json({ workspace: c.get("record") }));
 
 /**
  * Renames the app. The name is only the list's: the app's label, and so its
@@ -71,8 +72,7 @@ api.get("/workspaces/:id", async (c) => {
  * whose name would replace the Developer's.
  */
 api.patch("/workspaces/:id", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
+  const record = c.get("record");
   if (record.template === null) return c.json({ error: "Your app hasn't started yet. Wait for the Agent to start it." }, 409);
   const body = await c.req.json<{ name?: unknown }>().catch(() => null);
   const name = typeof body?.name === "string" ? body.name : "";
@@ -84,8 +84,7 @@ api.patch("/workspaces/:id", async (c) => {
 });
 
 api.delete("/workspaces/:id", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
+  const record = c.get("record");
   const body = await c.req.json<{ confirmName?: unknown }>().catch(() => null);
   if (body?.confirmName !== record.name) {
     return c.json({ error: "Type the Workspace's name exactly to delete it." }, 400);
@@ -93,10 +92,10 @@ api.delete("/workspaces/:id", async (c) => {
   // The data goes before the record, so if removing the record fails, deleting
   // again completes the deletion.
   try {
-    await workspace(c, record.id).removeApp();
+    await workspace(c).removeApp();
     // The Agents SDK's destroy() drops every table, then resets the object,
     // which can cut off its reply.
-    await workspace(c, record.id).destroy();
+    await workspace(c).destroy();
   } catch (error) {
     if (!String(error).includes("destroyed")) throw error;
   }
@@ -105,28 +104,21 @@ api.delete("/workspaces/:id", async (c) => {
 });
 
 api.get("/workspaces/:id/export", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
-  const zip = zipSync(await workspace(c, record.id).exportFiles());
+  const zip = zipSync(await workspace(c).exportFiles());
   return new Response(zip, {
     headers: {
       "content-type": "application/zip",
-      "content-disposition": contentDisposition(`${record.name}.zip`),
+      "content-disposition": contentDisposition(`${c.get("record").name}.zip`),
     },
   });
 });
 
-api.get("/workspaces/:id/packages", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json(await workspace(c, record.id).packageStatus()) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/packages", async (c) => c.json(await workspace(c).packageStatus()));
 
 api.post("/workspaces/:id/packages", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   const body = await c.req.json<{ name?: unknown; range?: unknown; dev?: unknown }>().catch(() => null);
   if (typeof body?.name !== "string") return c.json({ error: "Say which Package to add." }, 400);
-  const result = await workspace(c, record.id).addPackage(body.name, {
+  const result = await workspace(c).addPackage(body.name, {
     range: typeof body.range === "string" ? body.range : undefined,
     dev: typeof body.dev === "boolean" ? body.dev : undefined,
   });
@@ -134,14 +126,9 @@ api.post("/workspaces/:id/packages", async (c) => {
   return c.json({ package: { name: body.name, version: result.version }, ...result.status });
 });
 
-api.get("/workspaces/:id/files", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json({ files: await workspace(c, record.id).listFiles() }) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/files", async (c) => c.json({ files: await workspace(c).listFiles() }));
 
 api.get("/workspaces/:id/files/:path{.+}", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   let path: string;
   try {
     path = normalisePath(c.req.param("path"));
@@ -149,22 +136,21 @@ api.get("/workspaces/:id/files/:path{.+}", async (c) => {
     path = "";
   }
   // A path that can't be in the Workspace, or is kept for the Conversation, is a file it doesn't have.
-  const file = path && !isHidden(path) ? await workspace(c, record.id).readFile(path) : null;
+  const file = path && !isHidden(path) ? await workspace(c).readFile(path) : null;
   if (!file) return c.json({ error: "There's no such file in the Workspace." }, 404);
   if ("binary" in file) return c.json({ error: "This file isn't text, so the editor can't open it." }, 415);
   return c.text(file.text, 200, { "content-type": "text/plain; charset=utf-8" });
 });
 
 api.post("/workspaces/:id/check", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
+  const record = c.get("record");
   // The Workspace logs each Check, but can't time one: its clock doesn't move
   // during a Check. This times the call from here, where the call is I/O
   // (stage 2 in docs/findings.md).
   const started = Date.now();
   const log = { workspace: record.id, template: record.template };
   try {
-    const report = await workspace(c, record.id).check();
+    const report = await workspace(c).check();
     console.log(JSON.stringify({ event: "check-request", ...log, durationMs: Date.now() - started }));
     return c.json(report);
   } catch (error) {
@@ -174,109 +160,71 @@ api.post("/workspaces/:id/check", async (c) => {
 });
 
 api.post("/workspaces/:id/build", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   // As for a Check: the Workspace logs each Build, and its clock can't time
   // one, so this times the call from here.
   const started = Date.now();
-  const report = await workspace(c, record.id).build();
+  const report = await workspace(c).build();
   const durationMs = Date.now() - started;
-  const log = { event: "build-request", workspace: record.id, by: "developer", durationMs, ok: report.ok, cached: report.cached };
+  const log = { event: "build-request", workspace: c.get("record").id, by: "developer", durationMs, ok: report.ok, cached: report.cached };
   console.log(JSON.stringify(log));
   return c.json(report);
 });
 
-api.get("/workspaces/:id/build", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json(await workspace(c, record.id).latestBuild()) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/build", async (c) => c.json(await workspace(c).latestBuild()));
 
 // Runs every test file (ADR 0017). As for a Check, the Workspace logs each
 // run, and this times it.
 api.post("/workspaces/:id/tests", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   const started = Date.now();
-  const report = await workspace(c, record.id).runTests();
-  const log = { event: "test-request", workspace: record.id, files: report.files.length, durationMs: Date.now() - started };
+  const report = await workspace(c).runTests();
+  const log = { event: "test-request", workspace: c.get("record").id, files: report.files.length, durationMs: Date.now() - started };
   console.log(JSON.stringify(log));
   return c.json(report);
 });
 
-api.get("/workspaces/:id/tests", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json(await workspace(c, record.id).latestTests()) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/tests", async (c) => c.json(await workspace(c).latestTests()));
 
-api.get("/workspaces/:id/preview", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json(await workspace(c, record.id).preview()) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/preview", async (c) => c.json(await workspace(c).preview()));
 
-api.get("/workspaces/:id/deployment", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json(await workspace(c, record.id).deployment()) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/deployment", async (c) => c.json(await workspace(c).deployment()));
 
 // Publishes in place of the Deployment whose Build is `replaces`, or none: the one the page shows.
 api.post("/workspaces/:id/deployment", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   const body = await c.req.json<{ replaces?: unknown }>().catch(() => null);
   const replaces = typeof body?.replaces === "string" ? body.replaces : null;
-  const result = await workspace(c, record.id).publish(replaces);
+  const result = await workspace(c).publish(replaces);
   return result.ok ? c.json(result.deployment) : c.json({ error: result.error }, 409);
 });
 
 // Secrets (ADR 0016): names in, names out. A value is never sent back.
-api.get("/workspaces/:id/secrets", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json({ secrets: await workspace(c, record.id).secretNames() }) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/secrets", async (c) => c.json({ secrets: await workspace(c).secretNames() }));
 
 api.put("/workspaces/:id/secrets/:name", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   const body = await c.req.json<{ value?: unknown }>().catch(() => null);
-  const result = await workspace(c, record.id).setSecret(c.req.param("name"), body?.value);
+  const result = await workspace(c).setSecret(c.req.param("name"), body?.value);
   return result.ok ? c.body(null, 204) : c.json({ error: result.error }, 400);
 });
 
 api.delete("/workspaces/:id/secrets/:name", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
-  await workspace(c, record.id).removeSecret(c.req.param("name"));
+  await workspace(c).removeSecret(c.req.param("name"));
   return c.body(null, 204);
 });
 
 // A sign-in link for the Preview pane's frame. A tab signs in through `/preview-sign-in`.
 api.post("/workspaces/:id/preview/sign-in", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   const body = await c.req.json<{ to?: unknown }>().catch(() => null);
   const to = typeof body?.to === "string" ? body.to : "/";
-  return c.json({ url: await workspace(c, record.id).previewSignIn("iframe", to) });
+  return c.json({ url: await workspace(c).previewSignIn("iframe", to) });
 });
 
-api.get("/workspaces/:id/preview/logs", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json({ logs: await workspace(c, record.id).previewLogs() }) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/preview/logs", async (c) => c.json({ logs: await workspace(c).previewLogs() }));
 
 // What the page says beside the app about its Preview's problems (#104).
-api.get("/workspaces/:id/preview/problems", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json(await workspace(c, record.id).latestPreviewProblems()) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/preview/problems", async (c) => c.json(await workspace(c).latestPreviewProblems()));
 
-api.get("/workspaces/:id/check", async (c) => {
-  const record = await ownWorkspace(c);
-  return record ? c.json(await workspace(c, record.id).latestCheck()) : noSuchWorkspace(c);
-});
+api.get("/workspaces/:id/check", async (c) => c.json(await workspace(c).latestCheck()));
 
 api.put("/workspaces/:id/files/:path{.+}", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   let path: string;
   try {
     path = normalisePath(c.req.param("path"));
@@ -289,26 +237,22 @@ api.put("/workspaces/:id/files/:path{.+}", async (c) => {
   if (new TextEncoder().encode(text).byteLength > maxFileBytes) {
     return c.json({ error: `A Workspace file can't be larger than ${maxFileBytes / 1_000_000} MB.` }, 413);
   }
-  const result = await workspace(c, record.id).writeFile(path, text);
+  const result = await workspace(c).writeFile(path, text);
   return result.ok ? c.body(null, 204) : c.json({ error: result.error }, 409);
 });
 
 // The Conversation: the Agents SDK's own WebSocket protocol, straight to the
 // Workspace's Durable Object. Its sockets follow every Turn as it runs.
 api.get("/workspaces/:id/conversation", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.json({ error: "Connect with a WebSocket." }, 426);
-  return workspace(c, record.id).fetch(c.req.raw);
+  return workspace(c).fetch(c.req.raw);
 });
 
 // Starts a Turn with the Developer's `{ message }`, or, once they've added a
 // Secret the Agent asked for, with the platform's note of its name: `{ secret }`.
 api.post("/workspaces/:id/turns", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
   const body = await c.req.json<{ message?: unknown; secret?: unknown }>().catch(() => null);
-  const stub = workspace(c, record.id);
+  const stub = workspace(c);
   let result;
   if (body?.secret !== undefined) {
     const secret = typeof body.secret === "string" ? body.secret : "";
@@ -324,9 +268,7 @@ api.post("/workspaces/:id/turns", async (c) => {
 });
 
 api.post("/workspaces/:id/conversation/start-fresh", async (c) => {
-  const record = await ownWorkspace(c);
-  if (!record) return noSuchWorkspace(c);
-  const result = await workspace(c, record.id).startFresh();
+  const result = await workspace(c).startFresh();
   return result.ok ? c.body(null, 204) : c.json({ error: result.error }, 409);
 });
 

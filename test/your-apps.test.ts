@@ -1,7 +1,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import type { Developer, WorkspaceRecord } from "../src/developer";
+import type { Developer } from "../src/developer";
+import type { WorkspaceRecord } from "../src/shared/workspace";
 import type { Deployment } from "../src/shared/deployment";
 import type { Workspace } from "../src/workspace";
 import { testAccess } from "./helpers/access";
