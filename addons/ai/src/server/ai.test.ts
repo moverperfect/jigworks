@@ -93,6 +93,20 @@ describe("asking Claude", () => {
     });
   });
 
+  it("stops waiting for Claude after a minute, whether the answer hasn't started or hasn't ended", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort(new Error("Timed out")));
+    const late = { ok: false, error: "Claude's reply took longer than 60 seconds." };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      init?.signal?.throwIfAborted();
+      return reply("end_turn", "late");
+    });
+    expect(await askClaude(env, request)).toEqual(late);
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(60_000);
+
+    anthropicAnswers(new Response('{"content":['));
+    expect(await askClaude(env, request)).toEqual(late);
+  });
+
   it("asks nothing before the key is set", async () => {
     const anthropic = anthropicAnswers(reply("end_turn", "never"));
     expect(await askClaude({}, request)).toEqual({ ok: false, error: "Claude wasn't asked: the Secret ANTHROPIC_API_KEY hasn't been set yet." });

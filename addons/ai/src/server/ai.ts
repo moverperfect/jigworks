@@ -1,6 +1,9 @@
 /** Anthropic's smallest, cheapest current model, which suits sorting and summarising. */
 export const defaultModel = "claude-haiku-5-5";
 
+/** How long to wait for the whole reply, in seconds. Raise it for long answers. */
+const longestWait = 60;
+
 export interface Question {
   /** What to ask, with any text people sent in it. */
   prompt: string;
@@ -24,6 +27,8 @@ export async function askClaude(env: { ANTHROPIC_API_KEY?: string }, question: Q
   const key = env.ANTHROPIC_API_KEY;
   if (!key) return { ok: false, error: "Claude wasn't asked: the Secret ANTHROPIC_API_KEY hasn't been set yet." };
   const { prompt, system, maxTokens = 1024, model = defaultModel } = question;
+  const timeout = AbortSignal.timeout(longestWait * 1000);
+  const tooLong: Answer = { ok: false, error: `Claude's reply took longer than ${longestWait} seconds.` };
   let response: Response;
   try {
     response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -38,8 +43,10 @@ export async function askClaude(env: { ANTHROPIC_API_KEY?: string }, question: Q
         system,
         messages: [{ role: "user", content: prompt }],
       }),
+      signal: timeout,
     });
   } catch (error) {
+    if (timeout.aborted) return tooLong;
     return { ok: false, error: `Claude wasn't asked: Anthropic couldn't be reached (${error instanceof Error ? error.message : String(error)}).` };
   }
   const body = (await response.json().catch(() => null)) as {
@@ -47,6 +54,7 @@ export async function askClaude(env: { ANTHROPIC_API_KEY?: string }, question: Q
     stop_reason?: unknown;
     error?: { type?: unknown; message?: unknown };
   } | null;
+  if (body === null && timeout.aborted) return tooLong;
   if (!response.ok) {
     const { type, message } = body?.error ?? {};
     const why = typeof message === "string" ? ` (${String(type)}): ${message}` : ` ${response.statusText}`;
