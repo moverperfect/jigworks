@@ -97,6 +97,7 @@ const sessionSeconds = 8 * 60 * 60;
 const unsafeMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const notReady = "The Preview starts after the Workspace's first successful Build.";
 const notPublished = "This app hasn't been published yet.";
+const failed = "This app ran into a problem.";
 // The Deployment's copy of its Build, kept in build_chunks under this name
 // rather than its hash, so no later Build can change it.
 const deploymentCopy = "deployment";
@@ -346,6 +347,8 @@ export class AppHost extends DurableObject<Env> {
 
   /** Adds lines to a slot's logs, keeping only the newest. */
   log(slot: Slot, source: AppLogEntry["source"], entries: { level: string; message: string }[]): void {
+    // A request still running when the app was deleted logs afterwards.
+    if (this.workspaceId() === null) return;
     const at = new Date().toISOString();
     const sql = this.sql();
     // Kept without secrets' values, as the Agent reads the logs (ADR 0016).
@@ -512,7 +515,8 @@ export class AppHost extends DurableObject<Env> {
     } catch (error) {
       const message = described(error);
       this.log(slot, "server", [{ level: "exception", message }]);
-      return new Response(`The app threw an error: ${message}`, { status: 500 });
+      // The error is for the Preview's Developer and the Agent. A Deployment's visitors learn only that it failed.
+      return new Response(slot === "preview" ? `The app threw an error: ${message}` : failed, { status: 500 });
     }
     return this.fromApp(response, slot, inFrame);
   }
