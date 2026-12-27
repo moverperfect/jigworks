@@ -142,7 +142,7 @@ The isolate ID showed when Cloudflare replaced the probe's isolate:
 
 ### Folders looked up in an index, and one checker
 
-**Verdict: yes, locally: the large app's Check takes about half the time, end to end.** ts-rust's in-memory file system went through every file each time it was asked about a folder, and resolving the large app's imports asks about 4,200 paths among 7,700 files. The Check now gives ts-rust the folders in an index (`src/checker/files.ts`). It also runs one checker, where ts-rust starts four by default, each working out types for itself on the one thread there is. Not measured deployed yet.
+**Verdict: yes, locally: the large app's Check takes about half the time, end to end.** ts-rust's in-memory file system went through every file each time it was asked about a folder, and resolving the large app's imports asks about 4,200 paths among 7,700 files. The Check now gives ts-rust the folders in an index (`src/checker/files.ts`). It also runs one checker, where ts-rust starts four by default, each working out types for itself on the one thread there is. Deployed, see "Five speed-ups, live" at the end.
 
 - **Under `wrangler dev`,** on a shared development machine on 2026-12-25, with the apps `scripts/large-workspace.mjs` makes, as the API caller sees a Check of an unchanged app:
 
@@ -284,7 +284,7 @@ The isolate ID showed when Cloudflare replaced the probe's isolate:
 
 ## Checks and Builds with nothing changed
 
-**Verdict: yes, locally: a Check of files that haven't changed takes about 20 ms, however large the app, where the large one took over 2 seconds.** Opening an app's page runs a Check and a Build, and so does the end of every Turn, whether or not a file changed. A Build was already reused, but only after reading every Package file to work out its hash. Now a Check gives the last report again, and a Build's hash is known, when the Workspace's files and its Packages are as they were. Not measured deployed yet.
+**Verdict: yes, locally: a Check of files that haven't changed takes about 20 ms, however large the app, where the large one took over 2 seconds.** Opening an app's page runs a Check and a Build, and so does the end of every Turn, whether or not a file changed. A Build was already reused, but only after reading every Package file to work out its hash. Now a Check gives the last report again, and a Build's hash is known, when the Workspace's files and its Packages are as they were. Deployed, see "Five speed-ups, live" at the end.
 
 - **What tells them apart:** a hash of the Workspace's own files, and a digest of each Package's files, worked out once per install and kept with the Package. For a Check, also which checker and which `vitest` types, so a deploy that changes either checks again. A Check whose checker crashed is never reused.
 - **A Build's own hash is made as before,** so no app shows as having unpublished changes because of this.
@@ -967,7 +967,7 @@ On 2026-11-09 after #119's deploy (`73941cc`, and docs since, at `c618c87`), fro
 
 ## esbuild's messages without a timer each
 
-**Verdict: yes, locally: a Build after an edit takes about 40% of the time or less, with the same output.** esbuild runs as a Go program inside the Builder, and its browser build hands that program every message from a `setTimeout` of its own. The large app's Build sends about 10,000 of them and the moderate one's about 1,700, and under workerd each timer cost 1.5–1.9 ms. Now they're delivered in microtasks, but for every 16th (`scripts/deliver-soon.mjs`). Not measured deployed yet.
+**Verdict: yes, locally: a Build after an edit takes about 40% of the time or less, with the same output.** esbuild runs as a Go program inside the Builder, and its browser build hands that program every message from a `setTimeout` of its own. The large app's Build sends about 10,000 of them and the moderate one's about 1,700, and under workerd each timer cost 1.5–1.9 ms. Now they're delivered in microtasks, but for every 16th (`scripts/deliver-soon.mjs`). Deployed, see "Five speed-ups, live" at the end.
 
 - **Platform:** `wrangler dev` on a shared development machine on 2026-12-25, with the apps `scripts/large-workspace.mjs` makes. Each time is the API caller's, for a new Build after a save. "Before" is `main` at `f6c1e7f`.
 
@@ -1142,7 +1142,7 @@ On 2026-11-09 after #119's deploy (`73941cc`, and docs since, at `c618c87`), fro
 
 ### Documents side by side
 
-**Verdict: yes, locally.** An install now asks for the documents of everything a version needs as soon as it chooses that version, six at a time, where it asked for one after another. It also sorts each Package's versions once, which was half of resolving's CPU. The same documents are fetched, and the same versions and warnings come out. Not measured deployed yet.
+**Verdict: yes, locally.** An install now asks for the documents of everything a version needs as soon as it chooses that version, six at a time, where it asked for one after another. It also sorts each Package's versions once, which was half of resolving's CPU. The same documents are fetched, and the same versions and warnings come out. Deployed, see "Five speed-ups, live" at the end.
 
 - **Resolving,** in Node on 2026-12-25, against the npm registry's answers recorded once and replayed with a fixed delay and six connections, three runs each (one for 200 ms before):
 
@@ -1626,3 +1626,35 @@ Live checks and acceptance journeys get past Access with the "Jigworks live chec
   - A request with only the cookie from the token's first response also answered 200 as Jack.
 - **The first try failed** with "Only a Developer can use the platform.": `SERVICE_TOKEN_DEVELOPERS` had been set from a shell where `CF_ACCESS_CLIENT_ID` was empty, so its entry named no client ID. The token's own claims were right: `common_name` is the client ID, with no `email`. The command in `docs/development.md` now stops when the variable is empty.
 
+## Five speed-ups, live (#179 to #183)
+
+**Verdict: two held up clearly, one held in part, and two can't be told from these figures.** A Check with nothing changed (#183) and resolving an install (#180) are much faster deployed. A Build after an edit (#179) gained far less than the 60% it did locally.
+
+- **Platform:** the deployed platform at `main` (`92748ff`), checked on 2026-12-27 through the API with the service token, from the development machine in the UK, with `wrangler tail` capturing. No deploy ran meanwhile.
+- **Apps:** seven, made with `scripts/large-workspace.mjs` or from the Worker + React Template, and deleted afterwards. No Turns ran.
+- **What limits the comparison:** the earlier live figures are from the Developer's browser in November, and other changes have been deployed since. So a small difference says nothing about these five.
+
+| Change | Measured | Before, live | Now, live | Held live? |
+| --- | --- | ---: | ---: | --- |
+| #183 | Check with nothing changed, `moderate` | not measured | 56–100 ms (10) | yes: the same app's Checks after an edit took 856–958 ms |
+| #180 | Resolving the Worker + React Template's 7 Packages | 349–519 ms (#19) | 92–155 ms (5) | yes |
+| #179 and #181 | `moderate`: a Check and then a Build after a save, #87's ten rounds | 3.7–6.0 s, median 4.0 s | 2.7–4.3 s, median 3.1 s | in part |
+| #181 | The Check in those rounds | 1,076–2,375 ms, median 1,178 ms | 689–3,323 ms, median 906 ms | can't tell apart from other changes |
+| #182 | The page's first load, 1.6 Mbit/s and a slowed processor | not measured | 2,554–2,907 ms (5) | the smaller download is live; the time saved wasn't measured |
+
+- **Nothing changed (#183):** about 35 ms of each figure is the round trip. The platform Worker saw 19–26 ms. An unchanged Build took 59–129 ms.
+- **A reused Check is never stale in the cases tried:** a Check after breaking a file reported its error, again when asked twice, and after mending it none. The error is listed twice, as the file belongs to both tsconfigs.
+- **Builds (#179):**
+  - A new Build asked for straight after a save took 1,922–2,589 ms, five times.
+  - In the Durable Object's trace, new Builds took 1,285–3,201 ms, median 2,014 ms, against 1,295–5,647 ms, median 1,791 ms, in #87. So the trace shows no gain. Builds have also run with `GOGC=25` since #99, which came after #87's figures.
+  - Timers probably cost much less deployed than the 1.5–1.9 ms each they cost under `wrangler dev`.
+- **Installing 120 Packages (#180):** 5,126–6,928 ms, five times. Resolving was 1,856–2,053 ms of it, fetching 523–2,586 ms, and most of the rest was unpacking and storing about 16,800 files, with 2.3–2.7 s of the Durable Object's CPU for the whole install. #87's one install of these Packages took 4,687 ms in the Durable Object, before the cache and before an install unpacked straight into the database. So the whole install isn't shown to be faster.
+- **Creating a Worker + React Workspace** took 1,419–2,025 ms, against 2,495–3,245 ms in #19, with 524–668 ms of CPU against 0.95–1.46 s.
+- **The page (#182):** 908–1,151 ms on the machine's own connection. On the slow one the editor was there after 3,882–4,756 ms.
+
+### The large app
+
+- **It now builds some of the time.** At least four of its new Builds succeeded, with esbuild at 156–169 MB; the three the trace has took 19.2, 24.9 and 21.0 s. Others failed as too big, after two tries and 24–74 s. In #87 and #99 every one failed.
+- **A Check with nothing changed** took 51–177 ms once no Build was running.
+- **A Check after an edit** took 3,079, 1,725 and 1,841 ms. #87's 11.1–15.0 s isn't comparable: those Checks probably waited for failing Builds to let go of the Workspace's lock. Here too, Checks that met one took 21–36 s.
+- **The ten rounds were stopped after one,** as each failing Build is made again and holds the lock, and could fail other Workspaces' Builds in the shared Builder.
