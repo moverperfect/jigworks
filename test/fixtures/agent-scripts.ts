@@ -409,6 +409,17 @@ export const agentScripts: Record<string, Script> = {
           ],
         },
 
+  // Writes an entry point that builds, and a file with a type error, and never fixes it.
+  "mend-build-and-give-up": (request) =>
+    afterToolResult(request)
+      ? { text: "I can't fix it." }
+      : {
+          toolCalls: [
+            { name: "write", input: { path: "/src/index.ts", content: buildableIndex } },
+            { name: "write", input: { path: "/src/count.ts", content: brokenCount } },
+          ],
+        },
+
   // Writes an entry point and builds it in the same step, then repeats what the tools said.
   "build-throwing": writeAndBuild(throwingIndex),
   "build-warning": writeAndBuild(warningIndex),

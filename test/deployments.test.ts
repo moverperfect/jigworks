@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import { browserErrorsPath, labelOf, sessionCookie } from "../src/apphost";
 import type { BuildReport } from "../src/shared/build-report";
 import type { Deployment } from "../src/shared/deployment";
+import type { Workspace } from "../src/workspace";
 import { accessToken, testAccess } from "./helpers/access";
 import { call, create, waitFor } from "./helpers/api";
+import { connect, runTurn } from "./helpers/conversation";
 
 // Deployments, through the platform Worker as a browser sees them. Publish
 // copies the Build the Preview runs; the apps' Access application decides
@@ -138,6 +140,34 @@ describe("publishing", () => {
     const response = await publish(workspace.id);
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "Your app hasn't been built yet, so there's nothing to publish." });
+  });
+
+  it("is refused while the Preview runs the Build of an undone Turn, until the files build again", async () => {
+    const workspace = await create("Deployment Undone");
+    await build(workspace.id);
+    await save(workspace.id, "src/index.ts", "export default {\n");
+    expect((await build(workspace.id)).ok).toBe(false);
+    // The Preview still runs the last Build that worked, which can be published.
+    const first = await publish(workspace.id);
+    expect(first.status).toBe(200);
+    const { hash } = await first.json<Deployment>();
+
+    const conversation = await connect(workspace.id);
+    // The second Turn makes the same Build as the first.
+    for (let turn = 0; turn < 2; turn++) {
+      const ended = await runTurn(workspace.id, conversation, "[script:mend-build-and-give-up] Mend it");
+      expect(ended).toMatchObject({ restored: true, checkErrors: 1 });
+      const refused = await publish(workspace.id, hash);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({
+        error: "What your app shows now is from a change that was undone. Fix the problems in your app before you publish it.",
+      });
+    }
+    expect((await deployment(workspace.id)).hash).toBe(hash);
+
+    await save(workspace.id, "src/index.ts", say("mended"));
+    await build(workspace.id);
+    expect((await publish(workspace.id, hash)).status).toBe(200);
   });
 
   it("is for the Workspace's own Developer only", async () => {
@@ -285,6 +315,34 @@ describe("a Deployment", () => {
     const deleted = await call(`/api/workspaces/${workspace.id}`, { method: "DELETE", body: { confirmName: workspace.name } });
     expect(deleted.status).toBe(204);
     expect((await open(url)).status).toBe(404);
+  });
+
+  it("isn't made again by a Build or a sign-in still on its way when its Workspace is deleted", async () => {
+    const workspace = await create("Deployment Late Build");
+    await build(workspace.id);
+    const stub = env.WORKSPACES.getByName(workspace.id);
+    const host = env.APP_HOSTS.getByName(await stub.appLabel());
+    await save(workspace.id, "src/index.ts", say("late"));
+    // As the platform deletes it, but for destroy(), which ends the object.
+    await runInDurableObject(stub, async (instance: Workspace) => {
+      await instance.removeApp();
+      await expect(instance.build()).rejects.toThrow("The app was deleted.");
+      await expect(instance.previewSignIn("document", "/")).rejects.toThrow("The app was deleted.");
+      await expect(instance.setSecret("API_KEY", "x")).rejects.toThrow("The app was deleted.");
+    });
+    expect(await host.workspaceId()).toBeNull();
+  });
+
+  it("goes on working when deleting it fails", async () => {
+    const workspace = await create("Deployment Not Deleted");
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), async (instance: Workspace) => {
+      const unreachable = { getByName: () => ({ remove: () => Promise.reject(new Error("unreachable")) }) };
+      const real = instance["env"];
+      Object.assign(instance, { env: { ...real, APP_HOSTS: unreachable } });
+      await expect(instance.removeApp()).rejects.toThrow("unreachable");
+      Object.assign(instance, { env: real });
+      await expect(instance.build()).resolves.toMatchObject({ ok: true });
+    });
   });
 
   it("isn't looked up for hostnames the platform never gives out", async () => {

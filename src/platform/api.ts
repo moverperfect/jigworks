@@ -14,6 +14,10 @@ const workspace = (c: Context<Platform>, id: string) => c.env.WORKSPACES.getByNa
 /** The signed-in Developer's Workspace named in the path, or null if they have none by that ID. */
 const ownWorkspace = (c: Context<Platform>) => developer(c).get(c.req.param("id") ?? "");
 const noSuchWorkspace = (c: Context<Platform>) => c.json({ error: "There's no such Workspace." }, 404);
+// Well inside the 2 MB a message can take where it's stored, at up to 3 bytes a character.
+const maxMessageLength = 200_000;
+const messageTooLong = (c: Context<Platform>) =>
+  c.json({ error: `Your message is too long. Keep it to ${maxMessageLength.toLocaleString("en-GB")} characters.` }, 413);
 
 api.get("/me", (c) => c.json({ email: c.get("email") }));
 
@@ -36,6 +40,7 @@ api.post("/workspaces", async (c) => {
   if (body?.message !== undefined) {
     message = typeof body.message === "string" ? body.message.trim() : "";
     if (!message) return c.json({ error: "Say what you'd like to make." }, 400);
+    if (message.length > maxMessageLength) return messageTooLong(c);
   } else {
     name = typeof body?.name === "string" ? body.name : "";
     const invalid = validateWorkspaceName(name);
@@ -46,16 +51,11 @@ api.post("/workspaces", async (c) => {
   // Listed before it's filled, so a Workspace left half-made by a failure can
   // still be seen and deleted.
   const record = await developer(c).add({ id: crypto.randomUUID(), name: name.trim(), template, createdAt: new Date().toISOString() });
-  try {
-    const created = workspace(c, record.id);
-    await created.initialise(c.get("email"), record.template ? { template: record.template, name: record.name } : undefined);
-    if (message !== null) {
-      const turn = await created.startTurn(message);
-      if (!turn.ok) throw new Error(turn.error);
-    }
-  } catch (error) {
-    await developer(c).remove(record.id);
-    throw error;
+  const created = workspace(c, record.id);
+  await created.initialise(c.get("email"), record.template ? { template: record.template, name: record.name } : undefined);
+  if (message !== null) {
+    const turn = await created.startTurn(message, c.get("email"));
+    if (!turn.ok) throw new Error(turn.error);
   }
   return c.json({ workspace: record }, 201);
 });
@@ -313,11 +313,12 @@ api.post("/workspaces/:id/turns", async (c) => {
   if (body?.secret !== undefined) {
     const secret = typeof body.secret === "string" ? body.secret : "";
     if (!(await stub.secretNames()).some(({ name }) => name === secret)) return c.json({ error: "There's no secret with that name. Save it first." }, 400);
-    result = await stub.startTurn({ addedSecret: secret });
+    result = await stub.startTurn({ addedSecret: secret }, c.get("email"));
   } else {
     const message = typeof body?.message === "string" ? body.message.trim() : "";
     if (!message) return c.json({ error: "Write a message for the Agent." }, 400);
-    result = await stub.startTurn(message);
+    if (message.length > maxMessageLength) return messageTooLong(c);
+    result = await stub.startTurn(message, c.get("email"));
   }
   return result.ok ? c.body(null, 202) : c.json({ error: result.error }, 409);
 });

@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceRecord } from "../src/developer";
 import { maxRetries } from "../src/shared/conversation";
+import { testAccess } from "./helpers/access";
 import { call, create, createFromMessage } from "./helpers/api";
 import { connect, firstTurnEnd, history, runTurn, toolResults, turnEnd } from "./helpers/conversation";
 
@@ -37,6 +38,15 @@ describe("creating a Workspace from a message", () => {
     expect(ended).toMatchObject({ status: "completed", startedApp: false, noApp: true, checkErrors: null, buildErrors: null, testFailures: null });
     expect(await latest(workspace.id, "check")).toBeNull();
     expect(await latest(workspace.id, "build")).toBeNull();
+  });
+
+  it("lists a Workspace that couldn't be set up, which can still start its app or be deleted", async () => {
+    const { id } = await env.DEVELOPERS.getByName(testAccess.developer).add({ id: crypto.randomUUID(), name: "New app", template: null, createdAt: new Date().toISOString() });
+    expect((await call(`/api/workspaces/${id}/turns`, { method: "POST", body: { message: "[script:start-app] A sign-up sheet" } })).status).toBe(202);
+    expect(await firstTurnEnd(id)).toMatchObject({ startedApp: true });
+    expect(await listed(id)).toMatchObject({ name: "Sunday Runs", template: "worker" });
+    expect((await call(`/api/workspaces/${id}`, { method: "DELETE", body: { confirmName: "Sunday Runs" } })).status).toBe(204);
+    expect(await listed(id)).toBeUndefined();
   });
 
   it("refuses a message with nothing in it", async () => {
