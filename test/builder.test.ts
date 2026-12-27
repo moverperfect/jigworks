@@ -8,10 +8,11 @@ import builderWorker from "../src/generated/builder-worker.txt";
 import { bundleTests } from "../src/builder/tests";
 import testBundler from "../src/generated/test-bundler.txt";
 
-const project = (source: string) =>
+/** A Worker's files, with `config` added to its wrangler.jsonc. */
+const project = (source: string, config: Record<string, unknown> = {}) =>
   new Map([
     ["package.json", JSON.stringify({ name: "app", private: true, type: "module" })],
-    ["wrangler.jsonc", '{ "name": "app", "main": "src/index.ts", "compatibility_date": "2026-10-01" }'],
+    ["wrangler.jsonc", JSON.stringify({ name: "app", main: "src/index.ts", compatibility_date: "2026-10-01", ...config })],
     ["src/index.ts", source],
   ]);
 
@@ -113,10 +114,9 @@ describe("build", () => {
     { app: "a Worker alone without nodejs_compat", nodejsCompat: false, frontEnd: false },
     { app: "an app with a front end", nodejsCompat: true, frontEnd: true },
   ])("bundles only the production build of a Package that picks by NODE_ENV, for $app", async ({ nodejsCompat, frontEnd }) => {
-    const files = project('import { which } from "picky";\nexport default { fetch: () => new Response(which) };');
-    if (nodejsCompat) {
-      files.set("wrangler.jsonc", '{ "name": "app", "main": "src/index.ts", "compatibility_date": "2026-10-01", "compatibility_flags": ["nodejs_compat"] }');
-    }
+    const files = project('import { which } from "picky";\nexport default { fetch: () => new Response(which) };', {
+      ...(nodejsCompat && { compatibility_flags: ["nodejs_compat"] }),
+    });
     if (frontEnd) {
       files.set("index.html", '<!doctype html><html><body><script type="module" src="/src/client.ts"></script></body></html>');
       files.set("src/client.ts", 'import { which } from "picky";\ndocument.body.append(which);\n');
@@ -154,20 +154,13 @@ describe("build", () => {
   });
 
   it("fails on bindings and triggers the platform doesn't have, saying so", async () => {
-    const files = project('export default { fetch: () => new Response("hi") };');
-    files.set(
-      "wrangler.jsonc",
-      JSON.stringify({
-        name: "app",
-        main: "src/index.ts",
-        compatibility_date: "2026-10-01",
-        kv_namespaces: [{ binding: "CACHE", id: "x" }],
-        d1_databases: [{ binding: "DB", database_id: "x" }],
-        r2_buckets: [{ binding: "FILES", bucket_name: "x" }],
-        queues: { producers: [{ binding: "JOBS", queue: "x" }] },
-        triggers: { crons: ["0 * * * *"] },
-      }),
-    );
+    const files = project('export default { fetch: () => new Response("hi") };', {
+      kv_namespaces: [{ binding: "CACHE", id: "x" }],
+      d1_databases: [{ binding: "DB", database_id: "x" }],
+      r2_buckets: [{ binding: "FILES", bucket_name: "x" }],
+      queues: { producers: [{ binding: "JOBS", queue: "x" }] },
+      triggers: { crons: ["0 * * * *"] },
+    });
     const result = await build(files);
     expect(result.ok).toBe(false);
     const messages = (result as { errors: { message: string; file: string | null }[] }).errors;
@@ -182,21 +175,14 @@ describe("build", () => {
   });
 
   it("fails on a Durable Object binding whose class the app doesn't export, or that's in another Worker", async () => {
-    const files = project('export default { fetch: () => new Response("hi") };');
-    files.set(
-      "wrangler.jsonc",
-      JSON.stringify({
-        name: "app",
-        main: "src/index.ts",
-        compatibility_date: "2026-10-01",
-        durable_objects: {
-          bindings: [
-            { name: "COUNTER", class_name: "Counter" },
-            { name: "OTHER", class_name: "Other", script_name: "another-worker" },
-          ],
-        },
-      }),
-    );
+    const files = project('export default { fetch: () => new Response("hi") };', {
+      durable_objects: {
+        bindings: [
+          { name: "COUNTER", class_name: "Counter" },
+          { name: "OTHER", class_name: "Other", script_name: "another-worker" },
+        ],
+      },
+    });
     const result = await build(files);
     expect(result).toMatchObject({
       ok: false,
@@ -209,34 +195,21 @@ describe("build", () => {
 
   it("reports a malformed Durable Object binding rather than failing to build", async () => {
     for (const binding of [null, "COUNTER", { name: "__proto__", class_name: "Counter" }, { name: "COUNTER", class_name: "default" }]) {
-      const files = project('import { DurableObject } from "cloudflare:workers";\nexport class Counter extends DurableObject {}\nexport default { fetch: () => new Response("hi") };');
-      files.set(
-        "wrangler.jsonc",
-        JSON.stringify({ name: "app", main: "src/index.ts", compatibility_date: "2026-10-01", durable_objects: { bindings: [binding] } }),
-      );
+      const files = project('import { DurableObject } from "cloudflare:workers";\nexport class Counter extends DurableObject {}\nexport default { fetch: () => new Response("hi") };', {
+        durable_objects: { bindings: [binding] },
+      });
       expect(await build(files)).toMatchObject({ ok: false, errors: [{ file: "wrangler.jsonc", message: expect.stringContaining("Durable Object binding") }] });
     }
 
     // Bindings that aren't a list, rather than a list of one.
-    const files = project('export default { fetch: () => new Response("hi") };');
-    files.set(
-      "wrangler.jsonc",
-      JSON.stringify({
-        name: "app",
-        main: "src/index.ts",
-        compatibility_date: "2026-10-01",
-        durable_objects: { bindings: { name: "COUNTER", class_name: "Counter" } },
-      }),
-    );
+    const files = project('export default { fetch: () => new Response("hi") };', { durable_objects: { bindings: { name: "COUNTER", class_name: "Counter" } } });
     expect(await build(files)).toMatchObject({ ok: false, errors: [{ file: "wrangler.jsonc", message: expect.stringContaining("durable_objects.bindings") }] });
   });
 
   it("records the Durable Object bindings of a Worker that exports their classes", async () => {
-    const files = project('import { DurableObject } from "cloudflare:workers";\nexport class Counter extends DurableObject {}\nexport default { fetch: () => new Response("hi") };');
-    files.set(
-      "wrangler.jsonc",
-      JSON.stringify({ name: "app", main: "src/index.ts", compatibility_date: "2026-10-01", durable_objects: { bindings: [{ name: "COUNTER", class_name: "Counter" }] } }),
-    );
+    const files = project('import { DurableObject } from "cloudflare:workers";\nexport class Counter extends DurableObject {}\nexport default { fetch: () => new Response("hi") };', {
+      durable_objects: { bindings: [{ name: "COUNTER", class_name: "Counter" }] },
+    });
     expect(await build(files)).toMatchObject({ ok: true, durableObjects: { COUNTER: "Counter" } });
   });
 

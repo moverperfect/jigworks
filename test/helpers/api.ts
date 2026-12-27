@@ -1,6 +1,8 @@
 import { exports } from "cloudflare:workers";
 import { expect } from "vitest";
+import type { RunnableBuild } from "../../src/apphost";
 import type { WorkspaceRecord } from "../../src/developer";
+import type { BuildReport } from "../../src/shared/build-report";
 import { accessToken, testAccess } from "./access";
 
 // The platform as a browser sees it: requests to /api with an Access token
@@ -52,6 +54,43 @@ export async function createFromMessage(message: string): Promise<WorkspaceRecor
   expect(response.status).toBe(201);
   return (await response.json<{ workspace: WorkspaceRecord }>()).workspace;
 }
+
+/** Saves a file as the page does. */
+export async function save(id: string, path: string, text: string): Promise<void> {
+  const response = await call(`/api/workspaces/${id}/files/${path}`, { method: "PUT", text });
+  expect(response.status).toBe(204);
+}
+
+/** Builds the Workspace, and returns the report. */
+export async function build(id: string): Promise<BuildReport> {
+  const response = await call(`/api/workspaces/${id}/build`, { method: "POST" });
+  expect(response.status).toBe(200);
+  return response.json<BuildReport>();
+}
+
+/** A request to a Deployment, as a browser signed in to the apps' Access application sends it. */
+export async function open(url: string | URL, init: RequestInit & { cookie?: string } = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Cf-Access-Jwt-Assertion")) {
+    headers.set("Cf-Access-Jwt-Assertion", await accessToken({ email: "colleague@example.com" }, { audience: testAccess.appsAudience }));
+  }
+  if (init.cookie) headers.set("Cookie", init.cookie);
+  return exports.default.fetch(new Request(url, { ...init, headers, redirect: "manual" }));
+}
+
+/** A Build to give an app host directly, whose Worker answers with `text`. */
+export const tinyBuild = (hash: string, text: string): RunnableBuild => ({
+  hash,
+  mainModule: "index.js",
+  modules: { "index.js": `export default { fetch: () => new Response(${JSON.stringify(text)}) };` },
+  compatibilityDate: "2026-10-01",
+  compatibilityFlags: [],
+  vars: {},
+  assets: {},
+  assetManifest: {},
+  assetSettings: { notFoundHandling: "none", runWorkerFirst: false },
+  durableObjects: {},
+});
 
 /** Reads until `done` says the value is ready, for up to about 15 seconds, then returns the last read. */
 export async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {

@@ -6,7 +6,7 @@ import { Packages } from "../src/packages";
 import type { Registry } from "../src/packages/registry";
 import type { CheckReport } from "../src/workspace";
 import { templateHono } from "./fixtures/template-packages";
-import { call, create } from "./helpers/api";
+import { call, create, save } from "./helpers/api";
 
 // The Workspace page's files and Checks, through the platform's API. Checks
 // run ts-rust in a Dynamic Worker, as they do deployed.
@@ -15,11 +15,6 @@ const check = async (id: string) => {
   const response = await call(`/api/workspaces/${id}/check`, { method: "POST" });
   expect(response.status).toBe(200);
   return response.json<CheckReport>();
-};
-
-const save = async (id: string, path: string, text: string) => {
-  const response = await call(`/api/workspaces/${id}/files/${path}`, { method: "PUT", text });
-  expect(response.status).toBe(204);
 };
 
 describe("a Workspace's files", () => {

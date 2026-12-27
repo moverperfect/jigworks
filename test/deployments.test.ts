@@ -2,27 +2,15 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { browserErrorsPath, labelOf, sessionCookie } from "../src/apphost";
-import type { BuildReport } from "../src/shared/build-report";
 import type { Deployment } from "../src/shared/deployment";
 import type { Workspace } from "../src/workspace";
 import { accessToken, testAccess } from "./helpers/access";
-import { call, create, waitFor } from "./helpers/api";
+import { build, call, create, open, save, tinyBuild, waitFor } from "./helpers/api";
 import { connect, runTurn } from "./helpers/conversation";
 
 // Deployments, through the platform Worker as a browser sees them. Publish
 // copies the Build the Preview runs; the apps' Access application decides
 // who opens it (ADR 0006, ADR 0012).
-
-const build = async (id: string) => {
-  const response = await call(`/api/workspaces/${id}/build`, { method: "POST" });
-  expect(response.status).toBe(200);
-  return response.json<BuildReport>();
-};
-
-const save = async (id: string, path: string, text: string) => {
-  const response = await call(`/api/workspaces/${id}/files/${path}`, { method: "PUT", text });
-  expect(response.status).toBe(204);
-};
 
 const say = (text: string) => `export default { fetch: () => new Response(${JSON.stringify(text)}) };\n`;
 
@@ -35,16 +23,6 @@ const deployment = async (id: string) => {
 /** Publishes, replacing the Deployment whose Build is `replaces`, or none. */
 const publish = (id: string, replaces: string | null = null, email?: string) =>
   call(`/api/workspaces/${id}/deployment`, { method: "POST", body: { replaces }, email });
-
-/** A request to a Deployment, as a browser signed in to the apps' Access application sends it. */
-const open = async (url: string, init: RequestInit & { cookie?: string } = {}) => {
-  const headers = new Headers(init.headers);
-  if (!headers.has("Cf-Access-Jwt-Assertion")) {
-    headers.set("Cf-Access-Jwt-Assertion", await accessToken({ email: "colleague@example.com" }, { audience: testAccess.appsAudience }));
-  }
-  if (init.cookie) headers.set("Cookie", init.cookie);
-  return exports.default.fetch(new Request(url, { ...init, headers, redirect: "manual" }));
-};
 
 describe("publishing", () => {
   it("copies the Build the Preview runs to the Deployment, which later Builds don't change", async () => {
@@ -104,18 +82,7 @@ describe("publishing", () => {
     const host = env.APP_HOSTS.getByName(label);
     await save(workspace.id, "src/index.ts", say("two"));
     await build(workspace.id);
-    const accepted = await host.receiveBuild(workspace.id, label, {
-      hash: hash!,
-      mainModule: "index.js",
-      modules: { "index.js": 'export default { fetch: () => new Response("rebuilt") };' },
-      compatibilityDate: "2026-10-01",
-      compatibilityFlags: [],
-      vars: {},
-      assets: {},
-      assetManifest: {},
-      assetSettings: { notFoundHandling: "none", runWorkerFirst: false },
-      durableObjects: {},
-    });
+    const accepted = await host.receiveBuild(workspace.id, label, tinyBuild(hash!, "rebuilt"));
     expect(accepted.accepted).toBe(true);
     expect(await (await open(url)).text()).toBe("one");
   });

@@ -238,13 +238,14 @@ export function App() {
 /** The value the Developer gives for the Secret that `ask-for-secret` asks for, which must never reach the model. */
 export const askedSecretValue = "key-from-the-email-service";
 
-/** Writes `/src/index.ts` and builds it in the same step, then repeats what the tools said. */
-function writeAndBuild(content: string): Script {
-  return (request) =>
-    afterToolResult(request)
-      ? { text: `The tools said: ${lastToolResult(request)}` }
-      : { toolCalls: [{ name: "write", input: { path: "/src/index.ts", content } }, { name: "build", input: {} }] };
+/** Makes every tool call in one step, then gives `reply`, or repeats what the tools said without one. */
+function inOneStep(toolCalls: { name: string; input: Record<string, unknown> }[], reply?: string): Script {
+  return (request) => (afterToolResult(request) ? { text: reply ?? `The tools said: ${lastToolResult(request)}` } : { toolCalls });
 }
+
+/** Writes `/src/index.ts` and builds it in the same step, then repeats what the tools said. */
+const writeAndBuild = (content: string): Script =>
+  inOneStep([{ name: "write", input: { path: "/src/index.ts", content } }, { name: "build", input: {} }]);
 
 /** Adds the add-on `addons`, or each of several in the same step, then makes the joining `edits`, then gives `reply`. */
 function addAndJoin(addons: string | string[], edits: { name: string; input: Record<string, string> }[], reply: string): Script {
@@ -346,6 +347,26 @@ export { Reminders } from "./reminders";
 `;
 
 const organiserReply = "Your app has an organiser's area now.";
+
+/** The storage add-on's joining edits to a Worker Template app. */
+const storageEdits = [
+  {
+    name: "edit",
+    input: {
+      path: "/wrangler.jsonc",
+      old_string: '"vars": {',
+      new_string: '"durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },\n  "vars": {',
+    },
+  },
+  {
+    name: "edit",
+    input: {
+      path: "/worker-configuration.d.ts",
+      old_string: '\tGREETING: "Hello";\n',
+      new_string: '\tGREETING: "Hello";\n\tSTORE: DurableObjectNamespace<import("./src/server/store").Store>;\n',
+    },
+  },
+];
 
 /** The email add-on's joining edits to a Worker + React Template app, with the owner's address as a var. */
 const emailEdits: { name: string; input: Record<string, string> }[] = [
@@ -475,31 +496,21 @@ export const agentScripts: Record<string, Script> = {
   "list-secrets": echoTool("list_secrets", {}),
   "wait-a-second": echoTool("wait", { seconds: 1 }),
   // Waits twice and reads the Preview's logs, all in one step.
-  "wait-and-read-logs": (request) =>
-    afterToolResult(request)
-      ? { text: "Read the logs." }
-      : {
-        toolCalls: [
-          { name: "wait", input: { seconds: 3 } },
-          { name: "wait", input: { seconds: 3 } },
-          { name: "preview_logs", input: {} },
-        ],
-      },
+  "wait-and-read-logs": inOneStep([
+    { name: "wait", input: { seconds: 3 } },
+    { name: "wait", input: { seconds: 3 } },
+    { name: "preview_logs", input: {} },
+  ], "Read the logs."),
   "use-test": echoTool("test", {}),
   "use-test-file": echoTool("test", { files: ["/src/sum.test.ts"] }),
 
   // Lists Hono's type declarations, reads one, and tries to write over it and beside it with bash, in one step, then repeats what the tools said.
-  "read-package-types": (request) =>
-    afterToolResult(request)
-      ? { text: `The tools said: ${lastToolResult(request)}` }
-      : {
-        toolCalls: [
-          { name: "read_package", input: { name: "hono" } },
-          { name: "read_package", input: { name: "hono", path: "/node_modules/hono/dist/types/index.d.ts" } },
-          { name: "write", input: { path: "/node_modules/hono/dist/types/index.d.ts", content: "export {};\n" } },
-          { name: "bash", input: { script: "mkdir -p /node_modules/hono && echo 'export {};' > /node_modules/hono/extra.d.ts" } },
-        ],
-      },
+  "read-package-types": inOneStep([
+    { name: "read_package", input: { name: "hono" } },
+    { name: "read_package", input: { name: "hono", path: "/node_modules/hono/dist/types/index.d.ts" } },
+    { name: "write", input: { path: "/node_modules/hono/dist/types/index.d.ts", content: "export {};\n" } },
+    { name: "bash", input: { script: "mkdir -p /node_modules/hono && echo 'export {};' > /node_modules/hono/extra.d.ts" } },
+  ]),
 
   // Adds the storage add-on, then says what add_addon said.
   "add-storage": echoTool("add_addon", { addon: "storage" }),
@@ -511,22 +522,7 @@ export const agentScripts: Record<string, Script> = {
   "add-storage-and-join": addAndJoin(
     "storage",
     [
-      {
-        name: "edit",
-        input: {
-          path: "/wrangler.jsonc",
-          old_string: '"vars": {',
-          new_string: '"durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },\n  "vars": {',
-        },
-      },
-      {
-        name: "edit",
-        input: {
-          path: "/worker-configuration.d.ts",
-          old_string: '\tGREETING: "Hello";\n',
-          new_string: '\tGREETING: "Hello";\n\tSTORE: DurableObjectNamespace<import("./src/server/store").Store>;\n',
-        },
-      },
+      ...storageEdits,
       { name: "write", input: { path: "/src/index.ts", content: messagesIndex } },
     ],
     "Your app remembers messages now.",
@@ -547,22 +543,7 @@ export const agentScripts: Record<string, Script> = {
 
   // Adds the organiser's area to a Worker Template app, which brings storage, then makes both's joining edits.
   "add-organiser-to-worker-and-join": addAndJoin("organiser", [
-    {
-      name: "edit",
-      input: {
-        path: "/wrangler.jsonc",
-        old_string: '"vars": {',
-        new_string: '"durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },\n  "vars": {',
-      },
-    },
-    {
-      name: "edit",
-      input: {
-        path: "/worker-configuration.d.ts",
-        old_string: '\tGREETING: "Hello";\n',
-        new_string: '\tGREETING: "Hello";\n\tSTORE: DurableObjectNamespace<import("./src/server/store").Store>;\n',
-      },
-    },
+    ...storageEdits,
     { name: "write", input: { path: "/src/index.ts", content: organiserWorkerIndex } },
   ], organiserReply),
 
@@ -706,56 +687,33 @@ export const agentScripts: Record<string, Script> = {
   ),
 
   // Writes a failing test, and does nothing more when the tests fail.
-  "write-failing-test": (request) =>
-    afterToolResult(request)
-      ? { text: "Wrote a test." }
-      : { toolCalls: [{ name: "write", input: { path: "/src/sum.test.ts", content: failingTest } }] },
+  "write-failing-test": inOneStep([{ name: "write", input: { path: "/src/sum.test.ts", content: failingTest } }], "Wrote a test."),
 
   // Writes a file with a type error and runs check in the same step, as the model often does.
-  "write-and-check": (request) =>
-    afterToolResult(request)
-      ? { text: `The tools said: ${lastToolResult(request)}` }
-      : {
-          toolCalls: [
-            { name: "write", input: { path: "/src/count.ts", content: brokenCount } },
-            { name: "check", input: {} },
-          ],
-        },
+  "write-and-check": inOneStep([
+    { name: "write", input: { path: "/src/count.ts", content: brokenCount } },
+    { name: "check", input: {} },
+  ]),
 
   // Breaks the entry point with bash and runs build in the same step. Bash
   // writes its changes back only when its script ends.
-  "bash-and-build": (request) =>
-    afterToolResult(request)
-      ? { text: `The tools said: ${lastToolResult(request)}` }
-      : {
-          toolCalls: [
-            { name: "bash", input: { script: "sleep 0.2; echo 'export default { fetch: ( };' > /src/index.ts" } },
-            { name: "build", input: {} },
-          ],
-        },
+  "bash-and-build": inOneStep([
+    { name: "bash", input: { script: "sleep 0.2; echo 'export default { fetch: ( };' > /src/index.ts" } },
+    { name: "build", input: {} },
+  ]),
 
   // Changes two lines of src/pair.ts with two edits in the same step, as the model does.
-  "two-edits": (request) =>
-    afterToolResult(request)
-      ? { text: "Changed both." }
-      : {
-          toolCalls: [
-            { name: "edit", input: { path: "/src/pair.ts", old_string: "first = 1", new_string: "first = 10" } },
-            { name: "edit", input: { path: "/src/pair.ts", old_string: "second = 2", new_string: "second = 20" } },
-          ],
-        },
+  "two-edits": inOneStep([
+    { name: "edit", input: { path: "/src/pair.ts", old_string: "first = 1", new_string: "first = 10" } },
+    { name: "edit", input: { path: "/src/pair.ts", old_string: "second = 2", new_string: "second = 20" } },
+  ], "Changed both."),
 
   // Writes src/pair.ts with bash and changes it with edit, in the same step.
   // Bash writes its changes back only when its script ends.
-  "bash-and-edit": (request) =>
-    afterToolResult(request)
-      ? { text: "Wrote it." }
-      : {
-          toolCalls: [
-            { name: "bash", input: { script: "sleep 0.2; echo 'export const first = 1;' > /src/pair.ts" } },
-            { name: "edit", input: { path: "/src/pair.ts", old_string: "first = 1", new_string: "first = 10" } },
-          ],
-        },
+  "bash-and-edit": inOneStep([
+    { name: "bash", input: { script: "sleep 0.2; echo 'export const first = 1;' > /src/pair.ts" } },
+    { name: "edit", input: { path: "/src/pair.ts", old_string: "first = 1", new_string: "first = 10" } },
+  ], "Wrote it."),
 
   // Starts the app, then says what start_app said.
   "start-app": echoTool("start_app", { template: "worker", name: "Sunday Runs" }),
@@ -790,22 +748,17 @@ export const agentScripts: Record<string, Script> = {
   },
 
   // Calls every tool that needs the app at once, then stops.
-  "use-tools-before-start": (request) =>
-    afterToolResult(request)
-      ? { text: "They all refused." }
-      : {
-          toolCalls: [
-            { name: "write", input: { path: "/src/count.ts", content: fixedCount } },
-            { name: "edit", input: { path: "/src/count.ts", old_string: "3", new_string: "4" } },
-            { name: "delete", input: { path: "/src/count.ts" } },
-            { name: "bash", input: { script: "echo hi > /hi.txt" } },
-            { name: "add_package", input: { name: "@fake/a" } },
-            { name: "add_addon", input: { addon: "storage" } },
-            { name: "check", input: {} },
-            { name: "build", input: {} },
-            { name: "test", input: {} },
-          ],
-        },
+  "use-tools-before-start": inOneStep([
+    { name: "write", input: { path: "/src/count.ts", content: fixedCount } },
+    { name: "edit", input: { path: "/src/count.ts", old_string: "3", new_string: "4" } },
+    { name: "delete", input: { path: "/src/count.ts" } },
+    { name: "bash", input: { script: "echo hi > /hi.txt" } },
+    { name: "add_package", input: { name: "@fake/a" } },
+    { name: "add_addon", input: { addon: "storage" } },
+    { name: "check", input: {} },
+    { name: "build", input: {} },
+    { name: "test", input: {} },
+  ], "They all refused."),
 
   // Shows its steps, ticks the first off while writing a file, then ticks the second and answers.
   steps: (request) => {
@@ -872,33 +825,19 @@ export const agentScripts: Record<string, Script> = {
   },
 
   // Asks for a Secret under a name the app couldn't read, which ask_for_secret refuses, so the Turn carries on.
-  "ask-for-secret-badly": (request) =>
-    afterToolResult(request)
-      ? { text: "I'll do without it." }
-      : { toolCalls: [{ name: "ask_for_secret", input: { name: "EMAIL KEY", why: "To send emails." } }] },
+  "ask-for-secret-badly": inOneStep([{ name: "ask_for_secret", input: { name: "EMAIL KEY", why: "To send emails." } }], "I'll do without it."),
 
   // Asks for a Secret before starting the app, which ask_for_secret refuses, so the Turn carries on.
-  "ask-for-secret-before-start": (request) =>
-    afterToolResult(request)
-      ? { text: "I'll start your app first." }
-      : { toolCalls: [{ name: "ask_for_secret", input: { name: "EMAIL_KEY", why: "To send the emails." } }] },
+  "ask-for-secret-before-start": inOneStep([{ name: "ask_for_secret", input: { name: "EMAIL_KEY", why: "To send the emails." } }], "I'll start your app first."),
 
   // Asks with the same answer twice, which ask refuses, so the Turn carries on.
-  "ask-badly": (request) =>
-    afterToolResult(request)
-      ? { text: "I'll choose for you." }
-      : { toolCalls: [{ name: "ask", input: { question: "Shall I?", choices: ["Yes", " Yes "] } }] },
+  "ask-badly": inOneStep([{ name: "ask", input: { question: "Shall I?", choices: ["Yes", " Yes "] } }], "I'll choose for you."),
 
   // Ticks off its steps and suggests next changes in one step, then answers.
-  suggest: (request) =>
-    afterToolResult(request)
-      ? { text: "Your app's ready." }
-      : {
-          toolCalls: [
-            { name: "steps", input: { steps: [{ label: "Making a sign-up sheet", done: true }] } },
-            { name: "suggest", input: { suggestions: ["Add a waiting list when it's full", "Make it look sportier"] } },
-          ],
-        },
+  suggest: inOneStep([
+    { name: "steps", input: { steps: [{ label: "Making a sign-up sheet", done: true }] } },
+    { name: "suggest", input: { suggestions: ["Add a waiting list when it's full", "Make it look sportier"] } },
+  ], "Your app's ready."),
 
   // Lists files forever, to reach the step limit.
   "keep-going": () => ({ toolCalls: [{ name: "list", input: { path: "/" } }] }),

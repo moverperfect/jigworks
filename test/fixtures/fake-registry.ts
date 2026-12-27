@@ -21,8 +21,6 @@ export interface FakeVersion {
 export interface FakePackage {
   name: string;
   versions: Record<string, FakeVersion>;
-  /** Defaults to `{ latest: <highest version that isn't a prerelease> }`. */
-  distTags?: Record<string, string>;
 }
 
 interface Tarball {
@@ -33,31 +31,25 @@ interface Tarball {
 
 const compactType = "application/vnd.npm.install-v1+json";
 const hour = 3_600_000;
+const origin = "https://registry.npmjs.org";
 const encoder = new TextEncoder();
 
 // The fields of a version's entry in the registry's documents, in npm's order,
 // which a generated package.json repeats.
 const entryFields = ["dependencies", "peerDependencies", "peerDependenciesMeta", "optionalDependencies", "os", "cpu"] as const;
-const packageJsonFields = entryFields;
 
 /**
  * An npm registry answering from `packages`, for vitest's `outboundService`.
  * It serves both document formats and the tarballs they point to, and answers
  * null for any other origin so the config can try its next handler. Publish
- * times are reckoned from `now` on each request; everything else is the same
+ * times are reckoned from each request's time; everything else is the same
  * bytes every time.
  */
-export function fakeRegistry(
-  packages: FakePackage[],
-  { registry = "https://registry.npmjs.org", now = Date.now }: { registry?: string; now?: () => number } = {},
-): (request: Request) => Promise<Response | null> {
-  const root = registry.replace(/\/+$/, "");
-  const base = new URL(root);
-  const prefix = base.pathname.replace(/\/+$/, "");
+export function fakeRegistry(packages: FakePackage[]): (request: Request) => Promise<Response | null> {
   const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
   const tarballs = new Map<string, Promise<Tarball>>();
 
-  const tarballUrl = (name: string, version: string) => `${root}/${name}/-/${basename(name)}-${version}.tgz`;
+  const tarballUrl = (name: string, version: string) => `${origin}/${name}/-/${basename(name)}-${version}.tgz`;
 
   function tarball(pkg: FakePackage, version: string): Promise<Tarball> {
     const key = `${pkg.name}@${version}`;
@@ -85,7 +77,7 @@ export function fakeRegistry(
     const published = (hours: number) => new Date(at - hours * hour).toISOString();
     const ages = versions.map((version) => pkg.versions[version]!.ageHours);
     const modified = published(ages.length ? Math.min(...ages) : 0);
-    const distTags = pkg.distTags ?? defaultTags(versions);
+    const distTags = defaultTags(versions);
 
     if (compact) {
       return {
@@ -120,14 +112,13 @@ export function fakeRegistry(
 
   return async (request) => {
     const url = new URL(request.url);
-    if (url.origin !== base.origin) return null;
+    if (url.origin !== origin) return null;
     if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
-    if (!url.pathname.startsWith(`${prefix}/`)) return notFound();
 
     // Decoding lets a scoped name arrive as `@scope%2Fname` or `@scope/name`.
     let path: string;
     try {
-      path = decodeURIComponent(url.pathname.slice(prefix.length + 1));
+      path = decodeURIComponent(url.pathname.slice(1));
     } catch {
       return notFound();
     }
@@ -135,7 +126,7 @@ export function fakeRegistry(
     const pkg = byName.get(path);
     if (pkg) {
       const compact = request.headers.get("accept")?.includes(compactType) ?? false;
-      return json(await document(pkg, compact, now()), compact ? compactType : "application/json");
+      return json(await document(pkg, compact, Date.now()), compact ? compactType : "application/json");
     }
 
     // <name>/-/<basename>-<version>.tgz
@@ -162,7 +153,7 @@ function defaultTags(versions: string[]): Record<string, string> {
 
 /** A version's .tgz, laid out as `npm pack` does, with every file under `package/`. */
 async function pack(name: string, version: string, fake: FakeVersion): Promise<Tarball> {
-  const manifest = { name, version, ...pick(fake, packageJsonFields) };
+  const manifest = { name, version, ...pick(fake, entryFields) };
   const files = { "package.json": `${JSON.stringify(manifest, null, 2)}\n`, ...fake.files };
   const bytes = gzipSync(tar(Object.entries(files).map(([path, content]) => [`package/${path}`, content])), {
     mtime: 0,

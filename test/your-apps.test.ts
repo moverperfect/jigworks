@@ -5,7 +5,7 @@ import type { Developer, WorkspaceRecord } from "../src/developer";
 import type { Deployment } from "../src/shared/deployment";
 import type { Workspace } from "../src/workspace";
 import { testAccess } from "./helpers/access";
-import { call, create, createFromMessage } from "./helpers/api";
+import { build, call, create, createFromMessage, save } from "./helpers/api";
 import { connect, turnEnd } from "./helpers/conversation";
 
 // The start page's list of apps: whether each is live and when it last
@@ -15,11 +15,6 @@ const list = async () => (await (await call("/api/workspaces")).json<{ workspace
 const listed = async (id: string) => (await list()).find((workspace) => workspace.id === id)!;
 const time = (iso: string | null) => Date.parse(iso ?? "");
 
-const save = async (id: string, path: string, text: string) => {
-  const response = await call(`/api/workspaces/${id}/files/${path}`, { method: "PUT", text });
-  expect(response.status).toBe(204);
-};
-const build = async (id: string) => expect((await call(`/api/workspaces/${id}/build`, { method: "POST" })).status).toBe(200);
 const deployment = async (id: string) => (await call(`/api/workspaces/${id}/deployment`)).json<Deployment>();
 const rename = (id: string, name: unknown, email?: string) => call(`/api/workspaces/${id}`, { method: "PATCH", body: { name }, email });
 

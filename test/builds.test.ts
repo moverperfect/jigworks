@@ -4,21 +4,10 @@ import { describe, expect, it } from "vitest";
 import type { BuildReport } from "../src/shared/build-report";
 import type { CheckReport } from "../src/workspace";
 import { templateHono } from "./fixtures/template-packages";
-import { call, create, waitFor } from "./helpers/api";
+import { build, call, create, save, waitFor } from "./helpers/api";
 
 // Builds, through the platform's API. The Builder runs in a Dynamic Worker
 // (ADR 0010), with the Packages the fake registry serves.
-
-const build = async (id: string) => {
-  const response = await call(`/api/workspaces/${id}/build`, { method: "POST" });
-  expect(response.status).toBe(200);
-  return response.json<BuildReport>();
-};
-
-const save = async (id: string, path: string, text: string) => {
-  const response = await call(`/api/workspaces/${id}/files/${path}`, { method: "PUT", text });
-  expect(response.status).toBe(204);
-};
 
 const worker = (body: string) => `${body}\nexport default { fetch: () => new Response("hi") };\n`;
 
