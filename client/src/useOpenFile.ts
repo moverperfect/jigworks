@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { Problem } from "../../src/shared/check-report.ts";
-import { readFile, toApiError, writeFile, type ApiError } from "./api";
-import { createFileEditor, type FileEditor } from "./editor";
+import { ApiError, readFile, toApiError, writeFile } from "./api";
+import type { FileEditor } from "./editor";
 import { setLeaveGuard } from "./router";
 
 /** The file being shown in the editor, or on its way there. */
@@ -45,6 +45,8 @@ export function useOpenFile(
 ): OpenFile {
   const editorHost = useRef<HTMLDivElement>(null);
   const editor = useRef<FileEditor | null>(null);
+  // Settles once the editor is on the page, or the page has gone.
+  const loading = useRef<Promise<void>>(Promise.resolve());
   const [opened, setOpened] = useState<OpenedFile | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -54,11 +56,24 @@ export function useOpenFile(
   // Saves run one after another, and opening a file waits for them.
   const saves = useRef<Promise<void>>(Promise.resolve());
 
+  // As they are once the editor has loaded, not when it started to.
+  const latest = useRef({ problems, locked });
+  latest.current = { problems, locked };
+  const loadEditor = async () => {
+    const { createFileEditor } = await import("./editor");
+    // The page has gone, or another load got here first.
+    if (!editorHost.current || editor.current) return;
+    editor.current = createFileEditor(editorHost.current, setDirty);
+    if (latest.current.problems) editor.current.showProblems(latest.current.problems);
+    editor.current.setReadOnly(latest.current.locked);
+  };
+  // The editor is over half the page's code and hidden until "See the code", so it loads once the page is up.
   useEffect(() => {
-    const created = createFileEditor(editorHost.current!, setDirty);
-    editor.current = created;
+    loading.current = loadEditor();
+    // Opening a file tries again, and says if that fails too.
+    loading.current.catch(() => {});
     return () => {
-      created.destroy();
+      editor.current?.destroy();
       editor.current = null;
     };
   }, []);
@@ -72,6 +87,14 @@ export function useOpenFile(
   }, [locked]);
 
   async function open(path: string, cursor?: CursorTarget) {
+    // So the click shows while the editor is still on its way.
+    if (!editor.current) setOpened({ path, status: "opening" });
+    try {
+      await (loading.current = loading.current.catch(loadEditor));
+    } catch {
+      setOpened({ path, status: "failed", error: new ApiError("The editor didn't load. Try again, or reload the page.", 0) });
+      return;
+    }
     const current = editor.current;
     if (!current) return;
     if (path === current.path()) {
