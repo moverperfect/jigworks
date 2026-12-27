@@ -5,7 +5,7 @@ Researched 2026-10-12 and 2026-10-13 against developers.cloudflare.com, blog.clo
 Related notes, not repeated here:
 
 - [ts-rust.md](./ts-rust.md): the Rust/WASM type checker, and the TS 6 `@typescript/vfs` fallback.
-- [deps-vfs-editor.md](./deps-vfs-editor.md): type acquisition, VFS libraries (including just-bash internals), the editor choice, agent tool surfaces and esbuild-wasm.
+- [deps-vfs-editor.md](https://github.com/moverperfect/jigworks/blob/da8e0b3/docs/research/deps-vfs-editor.md): type acquisition, VFS libraries (including just-bash internals), the editor choice, agent tool surfaces and esbuild-wasm.
 
 ## Implications for our design
 
@@ -20,7 +20,7 @@ These are weighted for the current spike. No containers. The shell is emulated. 
    - Memory is 128 MB per isolate, possibly shared with other DOs.
    - CPU defaults to 30 s. Raise `cpu_ms` to 300,000.
    - Bundle size has stopped mattering. The limit is 64 MiB uncompressed, with no compressed limit since 2026-09-04 (§1, §4).
-6. **Dynamic Workers preview fits both project types.** `@cloudflare/worker-bundler`'s `createApp` bundles a server entry, client entries and static assets with esbuild-wasm inside workerd. The host serves the assets and forwards everything else to the Dynamic Worker. This answers open question 3 in [deps-vfs-editor.md](./deps-vfs-editor.md): Cloudflare runs esbuild-wasm in workerd in its own package. Dynamic Workers are in open beta and accept JavaScript, not TypeScript. Use a content hash as the `get(id)` ID so isolates are reused and unique-worker billing stays low. The first 1,000 unique workers a month are included (§4). vibesdk and Cloudflare OS both preview this way (§5).
+6. **Dynamic Workers preview fits both project types.** `@cloudflare/worker-bundler`'s `createApp` bundles a server entry, client entries and static assets with esbuild-wasm inside workerd. The host serves the assets and forwards everything else to the Dynamic Worker. This answers open question 3 in [deps-vfs-editor.md](https://github.com/moverperfect/jigworks/blob/da8e0b3/docs/research/deps-vfs-editor.md): Cloudflare runs esbuild-wasm in workerd in its own package. Dynamic Workers are in open beta and accept JavaScript, not TypeScript. Use a content hash as the `get(id)` ID so isolates are reused and unique-worker billing stays low. The first 1,000 unique workers a month are included (§4). vibesdk and Cloudflare OS both preview this way (§5).
 7. **Access must be hostname-based.** Worker-level Access (`ctx.access`) rejects WebSocket upgrades with a 403, and Agents chat runs over WebSockets. Use a self-hosted Access application on a custom domain. Verify `Cf-Access-Jwt-Assertion` with `jose` against the team's certs and the AUD tag. Cloudflare OS ships the same 40-line check. A one-email policy fits the Zero Trust free plan, and Entra ID is a supported identity provider with group support (§7).
 8. **Long Claude streams work. Eviction and deploys are the risk.** A DO has no wall-clock limit while a client or I/O is in flight, and waiting on `fetch` uses no CPU. Deploys restart DOs and drop WebSockets. Think's and AIChatAgent's recovery covers that case. For Anthropic it continues by sending a synthetic user message (§3.4, §6).
 9. **Export and git later.** There is no first-party zip helper. `state.createArchive` writes tar. Zipping the workspace with a JS zip library is a small job (inferred). Two first-party options exist for when git arrives: `@cloudflare/shell`'s `createGit` (isomorphic-git over the Workspace), and Artifacts (open beta, billing from 2026-10-14) (§8).
@@ -155,7 +155,7 @@ Sources: [Workers limits][wl] (updated 2026-10-08), [DO limits][dol] (updated 20
   - It diffs the in-memory FS against the snapshot and writes created, updated and deleted files back to the workspace. `/bin`, `/usr`, `/dev`, `/proc` and `/sys` are excluded.
   - It returns stdout and stderr truncated to 64 KB, plus `changedFiles`.
   - Network is off unless `workspaceBash` sets `network`, and `workspaceBash = false` removes the tool ([Think tools][think-tools]).
-  - So the shell is a TypeScript bash emulator sharing the agent's isolate and its 128 MB. It is not a sandbox boundary, and just-bash says "All execution happens without VM isolation" (see [deps-vfs-editor.md](./deps-vfs-editor.md) §2).
+  - So the shell is a TypeScript bash emulator sharing the agent's isolate and its 128 MB. It is not a sandbox boundary, and just-bash says "All execution happens without VM isolation" (see [deps-vfs-editor.md](https://github.com/moverperfect/jigworks/blob/da8e0b3/docs/research/deps-vfs-editor.md) §2).
 - **Code execution tool.** Think's optional `createExecuteTool(this)` runs JS in a Dynamic Worker through `@cloudflare/codemode`. It needs a `worker_loaders` binding ([Think tools][think-tools]).
 
 #### 3.6 Other primitives
@@ -278,7 +278,7 @@ Sources: [Workers limits][wl] (updated 2026-10-08), [DO limits][dol] (updated 20
 3. How heavy is `@cloudflare/worker-bundler/typescript` in practice? Measure peak memory and CPU on a realistic project, check the 1 s startup with lazy import, and find a way to pre-bundle lib `.d.ts` files instead of the 23 MB tarball fetch.
 4. Does a hostname-based Access app inject `Cf-Access-Jwt-Assertion` on the WebSocket upgrade request? It probably does, since the upgrade is an HTTP request through Access (inferred), but no doc says so. The `CF_Authorization` cookie is the fallback.
 5. Is DO SQLite storage billing live? The pricing page still says it starts "January 7, 2026 (no earlier)" in the future tense.
-6. Should the file tree sync to the browser through Workspace `onChange` broadcasts, or through agent `setState`? State is rebroadcast whole on every change, which argues for `onChange` plus RPC reads (inferred). Concurrency between editor saves and agent writes is last-write-wins in Workspace. See [deps-vfs-editor.md](./deps-vfs-editor.md) open question 7.
+6. Should the file tree sync to the browser through Workspace `onChange` broadcasts, or through agent `setState`? State is rebroadcast whole on every change, which argues for `onChange` plus RPC reads (inferred). Concurrency between editor saves and agent writes is last-write-wins in Workspace. See [deps-vfs-editor.md](https://github.com/moverperfect/jigworks/blob/da8e0b3/docs/research/deps-vfs-editor.md) open question 7.
 7. Think's bash snapshots the whole workspace (up to 1,000 files) on every call. Is that acceptable for our project sizes in CPU and memory, or do we cap or disable `workspaceBash`?
 8. The Agents limits page (10 MB script, 1 GB state per Agent) disagrees with the newer Workers and DO pages (64 MiB, 10 GB). Which does Cloudflare enforce for Agents?
 

@@ -5,7 +5,7 @@ Researched 2026-10-13. GitHub links are pinned to the commits or tags I read: cl
 Related notes, not repeated here:
 
 - [cloudflare-platform.md](./cloudflare-platform.md) §1 (limits), §4 (Dynamic Workers and worker-bundler) and §5 (vibesdk and Cloudflare OS). §4.1 below corrects one point in §5.
-- [deps-vfs-editor.md](./deps-vfs-editor.md) §5: esbuild-wasm's loading path, and why Rolldown and oxc can't load.
+- [deps-vfs-editor.md](https://github.com/moverperfect/jigworks/blob/da8e0b3/docs/research/deps-vfs-editor.md) §5: esbuild-wasm's loading path, and why Rolldown and oxc can't load.
 - [ts-rust.md](./ts-rust.md): the type-checker that shares the Workspace's isolate.
 
 ## Verdict
@@ -114,7 +114,7 @@ Read at cloudflare/agents [`b1e3614`][agents-sha] (2026-10-13). npm `latest` is 
 - **Size.** `esbuild.wasm` 0.28.1 is 13,940,120 bytes, shipped again in worker-bundler's `dist/` (measured, [esbuild-wasm listing][esb-list], [worker-bundler listing][wb-list]). The module declares 95 pages (5.9 MiB) of initial linear memory and no maximum. Its code section is 9.99 MB and its data section 3.93 MB (measured by reading the section headers of the [downloaded file][esb-wasm]; not run).
 - **How it loads.** It imports `esbuild-wasm/lib/browser.js`, because "the default "main" entry rejects wasmModule in Workers with nodejs_compat" ([bundler.ts L5-7][wb-bundler-import]). It starts `import("./esbuild.wasm")` when its own module is evaluated, in workerd only, so the compile overlaps other work ([bundler.ts L370-393][wb-bundler-init]). The first build calls `initialize({ wasmModule, worker: false })` ([bundler.ts L395-451][wb-bundler-init]).
 - **Start-up time.** No figure is published. A source comment says the first call "paid the full wasm-compile cost serially, which was enough to flake the first test … under vitest's default 5s timeout on slower CI runners" ([bundler.ts L370-380][wb-bundler-init]). Its tests run with 30 s timeouts and 3 retries ([vitest.config.ts][wb-vitest]). Expect up to seconds on a cold isolate (inferred).
-- **Speed.** esbuild's docs say the Wasm build is "much, much slower… In many cases it is an order of magnitude (i.e. 10x) slower" (see [deps-vfs-editor.md](./deps-vfs-editor.md) §5).
+- **Speed.** esbuild's docs say the Wasm build is "much, much slower… In many cases it is an order of magnitude (i.e. 10x) slower" (see [deps-vfs-editor.md](https://github.com/moverperfect/jigworks/blob/da8e0b3/docs/research/deps-vfs-editor.md) §5).
 - **Memory.** No figure for a small app. esbuild's author: "The WebAssembly output is not optimal in terms of memory usage, code size, or performance" ([esbuild#2503][esb-2503]), and "Go is not the right language to use if your goal is a high-performance low-memory WebAssembly module" ([esbuild#1298][esb-1298]). In that 2021 report, `export * from "typescript"` and `@babel/core` each took "over 500 Mb of ram" in a browser.
 - **Lifetime.** One esbuild instance per isolate. Initialisation state lives in module globals ([bundler.ts L338-340][wb-bundler-init]). esbuild's `stop()` in `worker: false` mode drops its references to the Go instance ([browser.js L1915-1918, L2665-2670][esb-browser]), which would let V8 collect it (inferred). worker-bundler never calls `stop()`, doesn't export it, and can't re-initialise. So after the first build, esbuild's linear memory stays until the isolate goes away (inferred).
 - **CPU.** It counts against the calling request: 30 s by default, up to 5 min with `limits.cpu_ms` ([cloudflare-platform.md](./cloudflare-platform.md) §1).
@@ -191,7 +191,7 @@ Tailwind is read at tag v4.3.3 ([`c2b24dd`][tw-sha]), released 2026-07-15. Sizes
   - Only `vite/module-runner` is runtime-agnostic, and it runs modules rather than building them.
 - **No maintained "Vite without Node".** `divriots/browser-vite`, a Vite 2.7 fork, was archived after its last commit in March 2022 ([repo][browser-vite]). StackBlitz runs real Vite on Node inside WebContainers in the browser (§4.4).
 - **Rolldown can't run in workerd.**
-  - `@rolldown/browser` is still 1.2.13. Its loader still fetches the Wasm by URL, allocates shared memory and calls `new Worker`, as [deps-vfs-editor.md](./deps-vfs-editor.md) §5 found.
+  - `@rolldown/browser` is still 1.2.13. Its loader still fetches the Wasm by URL, allocates shared memory and calls `new Worker`, as [deps-vfs-editor.md](https://github.com/moverperfect/jigworks/blob/da8e0b3/docs/research/deps-vfs-editor.md) §5 found.
   - The only Wasm target is `wasm32-wasip1-threads` ([package.json scripts][rolldown-pkg], [getting started L58-75][rolldown-docs]). I found no documented single-thread mode and no way to pass a precompiled module.
   - `@rolldown/binding-wasm32-wasi` 1.2.13 has the same shared-memory loader (measured).
 - **Confirmed: building in the platform means not using the project's Vite config.** Its plugins (React, Tailwind, Cloudflare) need Node. The platform has to reproduce what the config does:
