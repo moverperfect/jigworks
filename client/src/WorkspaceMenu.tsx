@@ -77,7 +77,14 @@ export function WorkspaceMenu({ workspace, canStartFresh, account }: { workspace
         </ConfirmDialog>
       )}
       {dialog === "delete" && (
-        <DeleteDialog workspace={workspace} onClose={() => setDialog(null)} onDeleted={() => navigate("/", { unguarded: true })} />
+        <DeleteDialog
+          workspace={workspace}
+          onClose={() => setDialog(null)}
+          onDeleted={() => {
+            // The menu has gone if the Developer went to another page meanwhile, so leave them there.
+            if (menu.current) navigate("/", { unguarded: true });
+          }}
+        />
       )}
     </>
   );

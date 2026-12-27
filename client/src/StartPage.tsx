@@ -35,7 +35,8 @@ export function StartPage() {
     setError(null);
     try {
       const workspace = await createWorkspace(text);
-      navigate(workspacePath(workspace.id));
+      // The box has gone if the Developer went to another page meanwhile, so leave them there.
+      if (input.current) navigate(workspacePath(workspace.id));
     } catch (caught) {
       setError(toApiError(caught));
       setSending(false);

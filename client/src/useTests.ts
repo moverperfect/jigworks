@@ -12,6 +12,8 @@ export interface Tests {
   run(): void;
   /** Shows the stored report, such as the one from the tests that end each Turn. */
   showLatest(): void;
+  /** Takes the report away, with any on its way, after undoing the Turn that started the app it was of. */
+  forget(): void;
 }
 
 /** A Workspace's tests. Unlike Checks, they run only when asked, and at the end of each Turn. */
@@ -19,6 +21,7 @@ export function useTests(id: string): Tests {
   const [report, setReport] = useState<TestReport | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  const [forgotten, setForgotten] = useState(0);
   const actions = useRef<Pick<Tests, "run" | "showLatest"> | null>(null);
 
   useEffect(() => {
@@ -47,7 +50,7 @@ export function useTests(id: string): Tests {
       current = false;
       actions.current = null;
     };
-  }, [id]);
+  }, [id, forgotten]);
 
   return {
     report,
@@ -55,5 +58,11 @@ export function useTests(id: string): Tests {
     error,
     run: () => actions.current?.run(),
     showLatest: () => actions.current?.showLatest(),
+    forget() {
+      // Starts afresh, so a run for the app that went ends unseen.
+      setForgotten((count) => count + 1);
+      setRunning(false);
+      setError(null);
+    },
   };
 }
