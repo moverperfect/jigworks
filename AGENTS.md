@@ -1,13 +1,13 @@
 # Jigworks
 
-A browser-based platform where a Developer and the Agent build and host Cloudflare Workers apps entirely in Workers isolates. The spec is issue #23, and its sub-issues are the tickets. Before working on an area, read `GLOSSARY.md` and the ADRs in `docs/adr/` that touch it. `docs/findings.md` holds each stage's verdict and measurements, and `docs/research/` the research behind the decisions.
+A browser-based platform where a Developer and the Agent build and host Cloudflare Workers apps entirely in Workers isolates. Specs are the issues labelled `spec`, and #23, the first; their sub-issues are the tickets. Before working on an area, read `GLOSSARY.md` and the ADRs in `docs/adr/` that touch it. `docs/findings.md` holds each stage's verdict and measurements, and `docs/research/` the research behind the decisions.
 
 ## How Jack wants the work done
 
 - **One ticket at a time:** the lowest-numbered open `ready-for-agent` issue whose blockers are all closed. Use subagents for parallel or bulky work.
 - **Each ticket** gets a branch and a pull request that says `Closes #N`. Commit to the branch as you go. Jack merges.
 - **Before a pull request is ready:**
-  1. Run the `code-review` skill for Standards and Spec, plus a third subagent for Lean: what could be removed or simplified.
+  1. Run the `review-changes` skill.
   2. Get Codex's second opinion, as a tracked background task that takes about 10 minutes: `codex exec -o .wrangler/codex-NN.md review --base main < /dev/null`.
   3. Check every finding against the code. Fix the real ones, giving each fix a test that fails without it, and run Codex again after large fixes.
   4. Comment on the issue with the date: what was built, what was fixed, and what wasn't changed and why.
@@ -27,14 +27,4 @@ Don't raise `maxWorkers` in `vitest.config.ts` or pass a higher `--maxWorkers`: 
 
 ## Agent skills
 
-### Issue tracker
-
-Issues and specs live in GitHub Issues on `moverperfect/jigworks`. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-The default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Issues and specs live in GitHub Issues on `moverperfect/jigworks`: see `docs/agents/issue-tracker.md`. If your work contradicts an ADR, say which.

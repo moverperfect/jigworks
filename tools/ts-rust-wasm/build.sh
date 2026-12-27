@@ -113,13 +113,23 @@ fi
 
 log "Packaging"
 pkg="$src/npm/wasm"
-node -p "JSON.parse(require('fs').readFileSync('$pkg/package.json', 'utf8')).files.join('\n')" |
-  while IFS= read -r file; do
-    [[ "$file" == ts_rust.wasm ]] && continue
-    mkdir -p "$out/$(dirname "$file")"
-    cp "$pkg/$file" "$out/$file"
-  done
-cp "$pkg/package.json" "$pkg/README.md" "$out/"
+# Only what the platform loads, so not ts-rust's command line or its Node and browser entries.
+cp "$pkg/core.js" "$pkg/core.d.ts" "$out/"
+cat >"$out/package.json" <<EOF
+{
+    "name": "ts-rust-wasm",
+    "version": "7.0.0-dev",
+    "license": "MIT AND Apache-2.0",
+    "type": "module",
+    "exports": {
+        "./core": {
+            "types": "./core.d.ts",
+            "default": "./core.js"
+        },
+        "./ts_rust.wasm": "./ts_rust.wasm"
+    }
+}
+EOF
 cp "$src/LICENSE" "$src/NOTICE.md" "$out/"
 cp -r "$src/licenses" "$out/"
 

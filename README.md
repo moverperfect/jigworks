@@ -13,10 +13,12 @@ Jigworks began as an experiment: can Workers isolates alone be where an applicat
 | 1 | ts-rust Checks and esbuild Builds inside a Durable Object | yes, with a caveat about memory |
 | 2 | Workspaces, the editor, live Checks | yes: a Check takes about a quarter of a second |
 | 3 | The Agent, with a Check at the end of every Turn | yes: Turns of 6–41 s, about $0.03–0.11 each |
-| 4 | Builds, and the Preview | Builds fit, at about 0.2 s; the Preview is next |
-| 5–6 | Deployments, app data and secrets; tests in isolates | to come |
+| 4 | Builds, and the Preview | yes: a React Build takes under a second once warm |
+| 5 | Deployments, app data and secrets | yes |
+| 6 | Tests in isolates | yes: 0.6–1.6 s once warm |
+| 7 | A shared Package cache | yes: 0.14–0.34 s saved for each Package added |
 
-The open work is in the [issues](https://github.com/moverperfect/jigworks/issues), and the spec is [#23](https://github.com/moverperfect/jigworks/issues/23).
+The open work is in the [issues](https://github.com/moverperfect/jigworks/issues).
 
 ## How it works
 
@@ -28,15 +30,17 @@ flowchart LR
   workspace -->|Turns| anthropic[Anthropic API]
   workspace -->|Packages| npm[npm registry]
   workspace -->|Checks| checker[Checker<br/>Dynamic Worker<br/>ts-rust]
-  workspace -.->|Builds, from #8| apphost[(App host<br/>Durable Object)]
-  apphost -.-> apps[Previews and Deployments<br/>Dynamic Workers<br/>on the apps domain]
+  workspace -->|Builds| builder[Builder<br/>Dynamic Worker<br/>esbuild]
+  workspace -->|Tests| tester[Tester<br/>Dynamic Worker]
+  workspace -->|finished Builds| apphost[(App host<br/>Durable Object)]
+  apphost --> apps[Previews and Deployments<br/>Dynamic Workers<br/>on the apps domain]
 ```
 
 - **A Workspace** is one Durable Object holding its files, its Packages and its one Conversation with the Agent, which runs on Cloudflare's Think framework ([ADR 0003](docs/adr/0003-one-durable-object-per-workspace.md)).
 - **Checks** run [ts-rust](https://github.com/pingdotgg/ts-rust), a TypeScript checker written in Rust, compiled to WebAssembly and run in a Dynamic Worker of its own ([ADR 0002](docs/adr/0002-ts-rust-is-the-checker.md), [ADR 0010](docs/adr/0010-checks-run-in-a-dynamic-worker.md)).
-- **Builds** run esbuild inside the Workspace, through `@cloudflare/worker-bundler`.
-- **Each Turn** ends with a Check and a Build. While either has errors, the Agent gets up to three more tries ([ADR 0011](docs/adr/0011-the-platform-runs-each-turn.md)).
-- **Durable Objects hold the data** ([ADR 0004](docs/adr/0004-durable-objects-are-the-only-storage.md)), with one R2 bucket caching Packages ([ADR 0020](docs/adr/0020-packages-are-cached-in-one-r2-bucket.md)). Apps will run on Dynamic Workers inside the platform, on a domain of their own ([ADR 0006](docs/adr/0006-deployments-run-on-dynamic-workers.md), [ADR 0012](docs/adr/0012-apps-live-on-a-domain-of-their-own.md)).
+- **Builds** run esbuild in a Dynamic Worker too, through `@cloudflare/worker-bundler`.
+- **Each Turn** ends with a Check, a Build and the tests. While either of the first two has errors, the Agent gets up to three more tries ([ADR 0011](docs/adr/0011-the-platform-runs-each-turn.md)).
+- **Durable Objects hold the data** ([ADR 0004](docs/adr/0004-durable-objects-are-the-only-storage.md)), with one R2 bucket caching Packages ([ADR 0020](docs/adr/0020-packages-are-cached-in-one-r2-bucket.md)). Apps run on Dynamic Workers inside the platform, on a domain of their own ([ADR 0006](docs/adr/0006-deployments-run-on-dynamic-workers.md), [ADR 0012](docs/adr/0012-apps-live-on-a-domain-of-their-own.md)).
 
 The words used throughout, such as Workspace, Turn, Check and Installation, are defined in [`GLOSSARY.md`](GLOSSARY.md). The decisions that are hard to reverse are in [`docs/adr/`](docs/adr/), and the research behind them is in [`docs/research/`](docs/research/).
 
