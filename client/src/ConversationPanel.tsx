@@ -137,7 +137,7 @@ export function ConversationPanel({
         }}
       >
         {connected && messages.length === 0 && !turnRunning && (
-          <li className="conversation-empty">Tell the Agent what to build or change.</li>
+          <li className="muted">Tell the Agent what to build or change.</li>
         )}
         {messages.map((message, index) => (
           <MessageItem
@@ -260,7 +260,7 @@ function MessageItem({ message, running, answers }: { message: ConversationMessa
     return (
       <li className="conversation-item from-developer">
         <span className="speaker">You</span>
-        <p className="conversation-text">{addedSecret === undefined ? texts[0]?.text : `Added the secret ${addedSecret}`}</p>
+        <p className="exact">{addedSecret === undefined ? texts[0]?.text : `Added the secret ${addedSecret}`}</p>
         {changedFiles.length > 0 && <p className="conversation-note">Told the Agent you changed {changedFiles.join(", ")}</p>}
       </li>
     );

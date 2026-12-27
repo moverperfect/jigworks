@@ -1,4 +1,4 @@
-export interface FolderNode {
+interface FolderNode {
   kind: "folder";
   name: string;
   /** From the Workspace's root, such as `src/routes`. */
@@ -6,7 +6,7 @@ export interface FolderNode {
   children: TreeNode[];
 }
 
-export interface FileNode {
+interface FileNode {
   kind: "file";
   name: string;
   path: string;

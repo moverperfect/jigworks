@@ -17,8 +17,6 @@ export interface Conversation {
   failed: boolean;
   /** Whether the Developer's sign-in expired, which stops the socket until they sign in again. */
   signedOut: boolean;
-  /** Whether a Turn's reply is arriving. */
-  streaming: boolean;
   /** Whether connected with no Turn running and no Start fresh under way, so the Developer may start either. */
   idle: boolean;
 }
@@ -54,7 +52,6 @@ export function useConversation(id: string): Conversation {
     connected: agent.identified,
     failed: agent.connectionError !== null,
     signedOut,
-    streaming: transcript.isStreaming,
     idle: agent.identified && state !== null && state.turn === null && !state.startingFresh,
   };
 }

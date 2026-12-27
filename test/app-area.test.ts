@@ -6,6 +6,7 @@ import type { PublishState } from "../client/src/publish";
 import type { AppLogEntry } from "../src/shared/app-logs";
 import type { LastTurn } from "../src/shared/conversation";
 import { fakeResend, resendAccountAddress, resendKey } from "./fixtures/fake-resend";
+import { endedTurn } from "./helpers/last-turn";
 
 // What the app's page shows in place of the app: worked out from the
 // Conversation's state, whether a Build has succeeded, so the Preview has
@@ -14,20 +15,19 @@ import { fakeResend, resendAccountAddress, resendKey } from "./fixtures/fake-res
 const running = { turn: { startedAt: "2026-11-06T10:00:00.000Z", stage: "working" as const }, lastTurn: null };
 const idle = { turn: null, lastTurn: null };
 
-const ended = (fields: Partial<LastTurn>): { turn: null; lastTurn: LastTurn } => ({
-  turn: null,
-  lastTurn: {
-    endedAt: "2026-11-06T10:05:00.000Z",
-    status: "completed",
-    error: null,
-    checkErrors: 0,
-    buildErrors: 0,
-    testFailures: 0,
-    retries: 0,
-    outOfSteps: false,
-    ...fields,
-  },
+const ended = (fields: Partial<LastTurn>) => ({ turn: null, lastTurn: endedTurn(fields) });
+
+const line = (message: string, fields: Partial<AppLogEntry> = {}): AppLogEntry => ({
+  at: "2026-11-09T10:00:00.000Z",
+  slot: "preview",
+  source: "server",
+  level: "error",
+  message,
+  ...fields,
 });
+const read = (...problems: AppLogEntry[]) => ({ hash: "build-2", problems });
+const lines = (problems: AppLogEntry[], hidden: string | null = null) =>
+  problemsNote(read(...problems), "ready", "build-2", hidden)?.lines ?? null;
 
 describe("the app area's state", () => {
   it("is empty with no Build and no Turn", () => {
@@ -116,20 +116,9 @@ describe("what the app area says", () => {
 });
 
 describe("the note about the app's problems (#104)", () => {
-  const line = (message: string, fields: Partial<AppLogEntry> = {}): AppLogEntry => ({
-    at: "2026-11-09T10:00:00.000Z",
-    slot: "preview",
-    source: "server",
-    level: "error",
-    message,
-    ...fields,
-  });
   // The add-ons' own words for each refusal, as they log them (addons/email, addons/ai).
   const badResendKey = line("Resend refused the email: API key is invalid");
   const badAnthropicKey = line("Claude wasn't asked: Anthropic answered 401 (authentication_error): invalid x-api-key");
-  const read = (...problems: AppLogEntry[]) => ({ hash: "build-2", problems });
-  const lines = (problems: AppLogEntry[], hidden: string | null = null) =>
-    problemsNote(read(...problems), "ready", "build-2", hidden)?.lines ?? null;
 
   it("says what the add-ons' other failures mean", () => {
     expect(lines([line("The email wasn't sent: Resend answered 500 Internal Server Error")])).toEqual(["Your app couldn't send an email."]);
@@ -189,13 +178,7 @@ describe("the note about the app's problems (#104)", () => {
 });
 
 describe("the note's words, from what the add-ons log (#104)", () => {
-  const said = (message: string) =>
-    problemsNote(
-      { hash: "build-2", problems: [{ at: "2026-11-09T10:00:00.000Z", slot: "preview", source: "server", level: "error", message }] },
-      "ready",
-      "build-2",
-      null,
-    )!.lines;
+  const said = (message: string) => lines([line(message)]);
   const answering = (response: Response) => vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
   const email = { to: resendAccountAddress, subject: "Hi", text: "Hi" };
   afterEach(() => {

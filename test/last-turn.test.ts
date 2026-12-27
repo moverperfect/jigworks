@@ -1,20 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { canLeaveForNow, describeLastTurn } from "../client/src/lastTurn";
-import { restartedDuringTurn, type LastTurn } from "../src/shared/conversation";
+import { restartedDuringTurn } from "../src/shared/conversation";
+import { endedTurn as turn } from "./helpers/last-turn";
 
 // The Conversation's status line after a Turn, in plain words.
-
-const turn = (fields: Partial<LastTurn>): LastTurn => ({
-  endedAt: "2026-11-07T10:00:00.000Z",
-  status: "completed",
-  error: null,
-  checkErrors: 0,
-  buildErrors: 0,
-  testFailures: 0,
-  retries: 0,
-  outOfSteps: false,
-  ...fields,
-});
 
 const notStarted = { noApp: true, checkErrors: null, buildErrors: null, testFailures: null };
 const restarted = { status: "aborted", error: restartedDuringTurn, checkErrors: null, buildErrors: null } as const;

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   firstPublishNote,
   publishChangesNote,
-  latestGoodHash,
   liveNote,
   forgetBuilds,
   noBuildsSeen,
@@ -31,21 +30,6 @@ describe("the publish state", () => {
 
   it("is unknown while the page knows of no successful Build, as one was published", () => {
     expect(publishState("a", null)).toBe(null);
-  });
-
-  it("doesn't count a failed latest Build as a change to publish", () => {
-    expect(publishState("a", latestGoodHash("a", built("b", false)))).toBe("live");
-    expect(publishState("a", latestGoodHash("a", built("b")))).toBe("live-with-changes");
-  });
-});
-
-describe("the latest successful Build", () => {
-  it("moves on with each successful Build, and stays put for a failed one or none", () => {
-    expect(latestGoodHash(null, null)).toBe(null);
-    expect(latestGoodHash(null, built("a"))).toBe("a");
-    expect(latestGoodHash("a", built("b"))).toBe("b");
-    expect(latestGoodHash("a", built("b", false))).toBe("a");
-    expect(latestGoodHash("a", null)).toBe("a");
   });
 });
 

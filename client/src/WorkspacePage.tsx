@@ -2,7 +2,6 @@ import {
   useEffect,
   useEffectEvent,
   useId,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -26,7 +25,7 @@ import { publishState } from "./publish";
 import { foldersOf } from "./tree";
 import { useChecks, type Checks } from "./useChecks";
 import { useConversation } from "./useConversation";
-import { useOpenFile, type CursorTarget, type OpenFile } from "./useOpenFile";
+import { useOpenFile, type OpenFile } from "./useOpenFile";
 import { usePreviewFrame, usePreviewProblems } from "./usePreview";
 import { useTests, type Tests } from "./useTests";
 import { WorkspaceMenu } from "./WorkspaceMenu";
@@ -399,7 +398,6 @@ function CodeView({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [problemsExpanded, setProblemsExpanded] = useState(true);
   const paths = files.state.status === "ready" ? files.state.data : null;
-  const knownPaths = useMemo(() => new Set(paths), [paths]);
   const { opened } = file;
   const openedPath = opened?.path;
 
@@ -414,10 +412,6 @@ function CodeView({
       return next;
     });
   }, [openedPath]);
-
-  function showFile(path: string, cursor?: CursorTarget) {
-    void file.open(path, cursor);
-  }
 
   function toggleFolder(folder: string) {
     setCollapsed((folders) => {
@@ -461,7 +455,7 @@ function CodeView({
               selected={openedPath ?? null}
               collapsed={collapsed}
               onToggle={toggleFolder}
-              onOpen={(path) => showFile(path)}
+              onOpen={(path) => void file.open(path)}
             />
           )}
         </nav>
@@ -512,8 +506,8 @@ function CodeView({
             tests={tests}
             expanded={problemsExpanded}
             onToggle={() => setProblemsExpanded((expanded) => !expanded)}
-            canOpen={(path) => knownPaths.has(path)}
-            onOpen={(path, line, column) => showFile(path, { line, column })}
+            canOpen={(path) => paths?.includes(path) ?? false}
+            onOpen={(path, line, column) => void file.open(path, { line, column })}
           />
           <PreviewLogs id={id} visible={logsVisible} expanded={logsExpanded} onToggle={onToggleLogs} toggleButton={logsToggle} />
         </div>

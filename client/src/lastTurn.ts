@@ -9,11 +9,6 @@ const answerIt: Record<NonNullable<LastTurn["asked"]>, string> = {
   secret: "Add the secret the Agent asked for to carry on.",
 };
 
-/** The reasons the platform stores for a Turn it ended, in plain words. */
-const plainReasons: Record<string, string> = {
-  [restartedDuringTurn]: "Jigworks restarted while it was working",
-};
-
 /** The last Turn's outcome, in plain words, for the Conversation's status line, if it's worth saying. */
 export function describeLastTurn(lastTurn: LastTurn): string | null {
   const why = whyItStopped(lastTurn);
@@ -60,7 +55,7 @@ export function canLeaveForNow(lastTurn: LastTurn | null | undefined): boolean {
 /** Why a Turn stopped before it finished, or null if it didn't. */
 function whyItStopped({ status, error }: LastTurn): string | null {
   if (status !== "error" && status !== "aborted") return null;
-  if (error && plainReasons[error]) return plainReasons[error];
+  if (error === restartedDuringTurn) return "Jigworks restarted while it was working";
   if (error) return `something went wrong: ${error.replace(/\.$/, "")}`;
   return status === "error" ? "something went wrong" : "it was interrupted";
 }

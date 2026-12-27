@@ -22,17 +22,8 @@ export function publishState(deployedHash: string | null, latestGoodHash: string
   return latestGoodHash === deployedHash ? "live" : "live-with-changes";
 }
 
-/**
- * The latest successful Build's hash, after the page sees `build`: one of its
- * Build reports, or the Build the Preview runs when the page reads it. A failed
- * Build leaves it as it was, as the Preview does.
- */
-export function latestGoodHash(previous: string | null, build: Pick<BuildReport, "hash" | "ok"> | null): string | null {
-  return build?.ok ? build.hash : previous;
-}
-
 /** What the page has seen of the Builds, and from it the latest successful Build's hash. */
-export interface BuildsSeen {
+interface BuildsSeen {
   /** The latest Build report. */
   report: Pick<BuildReport, "hash" | "ok"> | null;
   /** The latest read of the Preview: each read is a new object, so a read that repeats an earlier hash still counts. */
@@ -58,7 +49,7 @@ export const forgetBuilds = (report: BuildsSeen["report"], preview: BuildsSeen["
 export function seeBuilds(seen: BuildsSeen, report: BuildsSeen["report"], preview: BuildsSeen["preview"]): BuildsSeen {
   if (report === seen.report && preview === seen.preview) return seen;
   let goodHash = seen.goodHash;
-  if (report !== seen.report) goodHash = latestGoodHash(goodHash, report);
+  if (report !== seen.report && report?.ok) goodHash = report.hash;
   if (preview !== seen.preview && preview?.hash) goodHash = preview.hash;
   return { report, preview, goodHash };
 }

@@ -53,7 +53,7 @@ function TreeItem({ node, depth, ...props }: { node: TreeNode; depth: number } &
         aria-expanded={open}
         onClick={() => props.onToggle(node.path)}
       >
-        <span className="tree-chevron" aria-hidden="true">
+        <span className="chevron" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
         <span className="tree-name">{node.name}</span>

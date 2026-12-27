@@ -152,7 +152,7 @@ export function createFileEditor(parent: HTMLElement, onDirtyChange: (dirty: boo
 }
 
 /** The language a file is highlighted as, by its extension. Other files are plain text. */
-export function languageFor(path: string): Extension {
+function languageFor(path: string): Extension {
   switch (/\.([^./]+)$/.exec(path)?.[1]?.toLowerCase()) {
     case "ts":
     case "mts":
@@ -181,19 +181,19 @@ export function languageFor(path: string): Extension {
 }
 
 /** The document position of a line and column, both from 1, clamped to the document. */
-export function positionOf(doc: Text, line: number | null, column: number | null): number {
+function positionOf(doc: Text, line: number | null, column: number | null): number {
   if (line === null) return 0;
   const { from, length } = doc.line(Math.min(Math.max(line, 1), doc.lines));
   return from + Math.min(Math.max((column ?? 1) - 1, 0), length);
 }
 
 /** Whether every line break in `text` is `\r\n`, and there's at least one. */
-export const onlyCrlf = (text: string): boolean => text.includes("\r\n") && !/\r(?!\n)|(?<!\r)\n/.test(text);
+const onlyCrlf = (text: string): boolean => text.includes("\r\n") && !/\r(?!\n)|(?<!\r)\n/.test(text);
 
 const diagnosticSeverity = { error: "error", warning: "warning", suggestion: "hint", message: "info" } as const;
 
 /** A file's problems as editor diagnostics. Problems with no file show in their tsconfig. */
-export function toDiagnostics(problems: readonly Problem[], path: string, doc: Text): Diagnostic[] {
+function toDiagnostics(problems: readonly Problem[], path: string, doc: Text): Diagnostic[] {
   return problems
     .filter((problem) => problemPath(problem) === path)
     .map((problem) => {

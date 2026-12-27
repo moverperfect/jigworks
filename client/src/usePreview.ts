@@ -169,7 +169,7 @@ interface Polled<T> {
  * read after the last has come back. `read` reads Workspace `id`, which
  * starts the reads afresh when it changes.
  */
-function usePolled<T>(id: string, read: () => Promise<T>, active: boolean, everyMs: number): Polled<T> {
+function usePolled<T>(read: () => Promise<T>, active: boolean, everyMs: number): Polled<T> {
   const pageVisible = usePageVisible();
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -201,17 +201,17 @@ function usePolled<T>(id: string, read: () => Promise<T>, active: boolean, every
       current = false;
       clearTimeout(timer);
     };
-  }, [id, active, pageVisible, everyMs, refreshes]);
+  }, [active, pageVisible, everyMs, refreshes]);
 
   return { data, error, refresh: () => setRefreshes((count) => count + 1) };
 }
 
 /** The Preview's logs, newest last, read every few seconds while `active` and the page is showing. */
 export function usePreviewLogs(id: string, active: boolean): Polled<AppLogEntry[]> {
-  return usePolled(id, () => getPreviewLogs(id), active, logsEveryMs);
+  return usePolled(() => getPreviewLogs(id), active, logsEveryMs);
 }
 
 /** The Preview's problems since its Build, for the note beside the app (#104), read every few seconds while `active` and the page is showing. */
 export function usePreviewProblems(id: string, active: boolean): PreviewProblems | null {
-  return usePolled(id, () => getPreviewProblems(id), active, problemsEveryMs).data;
+  return usePolled(() => getPreviewProblems(id), active, problemsEveryMs).data;
 }

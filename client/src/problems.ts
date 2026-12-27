@@ -3,7 +3,7 @@ import type { CheckReport, Problem, Severity } from "../../src/shared/check-repo
 import { failuresOf, testFailures, type TestReport } from "../../src/shared/test-report.ts";
 
 /** One file's problems. Problems with no file are under their tsconfig. */
-export interface FileProblems {
+interface FileProblems {
   path: string;
   problems: Problem[];
 }
