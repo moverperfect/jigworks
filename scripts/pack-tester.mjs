@@ -16,7 +16,7 @@
 // They're src/tester/types/vitest.d.ts as vitest's index.d.ts, with the
 // declarations of the parts it's built from and their dependencies.
 //
-// Each file has a `<file>.map` beside it for scripts/write-notice.mjs: a source
+// Each file has a `<file>.map` beside it for scripts/write-third-party-licences.mjs: a source
 // map for a bundle, and for the types just the packages' files they came from.
 // usage: node scripts/pack-tester.mjs
 import { build } from "esbuild";
