@@ -28,8 +28,8 @@ importers:
         specifier: 0.20.2
         version: 0.20.2(@ai-sdk/provider@4.0.27)(@ai-sdk/react@4.0.141(react@19.3.0)(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.7))(agents@0.28.1(@ai-sdk/provider@4.0.27)(@ai-sdk/react@4.0.141(react@19.3.0)(zod@4.6.7))(@babel/core@8.0.7)(@babel/runtime@7.29.10)(@cloudflare/codemode@0.5.4(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.7))(ai@7.0.138(zod@4.6.7))(zod@4.6.7))(@modelcontextprotocol/client@2.3.1)(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.7))(@modelcontextprotocol/server@2.3.1)(ai@7.0.138(zod@4.6.7))(chat@4.41.1(ai@7.0.138(zod@4.6.7))(zod@4.6.7))(just-bash@3.6.0)(react@19.3.0)(rolldown@1.2.19)(vite@8.3.7(esbuild@0.28.2)(yaml@2.9.1))(zod@4.6.7))(ai@7.0.138(zod@4.6.7))(react@19.3.0)(zod@4.6.7)
       '@cloudflare/worker-bundler':
-        specifier: 0.2.6
-        version: 0.2.6
+        specifier: 0.2.8
+        version: 0.2.8
       '@sinonjs/fake-timers':
         specifier: 15.4.0
         version: 15.4.0
@@ -392,8 +392,8 @@ packages:
     peerDependencies:
       vitest: ^4.1.0 || ^5.0.0
 
-  '@cloudflare/worker-bundler@0.2.6':
-    resolution: {integrity: sha512-sepIAqELILFuzB4vj9VMEHYx2LtO6fXDuan8dijDKtRIyr/arJuHTIRipsrU5gByhdWUAT4nAyPWuWzHOyrSSg==}
+  '@cloudflare/worker-bundler@0.2.8':
+    resolution: {integrity: sha512-DPxhADEw8gez45ujmWnkoGB+Q+0F0MT2rtthkSWLdFnRL7ntgVkoVkwUS5pnEmMXcYv5uzyws0PcAxl4R2zgRQ==}
     engines: {node: '>=22'}
 
   '@cloudflare/workerd-darwin-64@1.20261006.1':
@@ -3067,7 +3067,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@cloudflare/worker-bundler@0.2.6':
+  '@cloudflare/worker-bundler@0.2.8':
     dependencies:
       '@typescript/vfs': 1.6.5(typescript@6.0.3)
       es-module-lexer: 2.3.2
