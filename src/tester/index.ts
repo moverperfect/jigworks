@@ -11,9 +11,10 @@ import type { TestBundler } from "./bundler";
 import { sourceMapModule, testsModule, vitestGlobal } from "./names";
 import type { Tester } from "./worker";
 
+const testFileName = /\.(test|spec)\.[cm]?[jt]sx?$/;
+
 /** Whether a Workspace path is a test file, as vitest's default `include` finds them. */
-export const isTestFile = (path: string): boolean =>
-  /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) && !path.startsWith("node_modules/");
+export const isTestFile = (path: string): boolean => testFileName.test(path) && !path.startsWith("node_modules/");
 
 /** The `vitest` module the tests are bundled with, which hands them the Tester's own (see runtime.ts). */
 export const vitestModule = `const vitest = globalThis[Symbol.for(${JSON.stringify(vitestGlobal)})];
@@ -31,6 +32,12 @@ let typesId = "";
 
 /** Changes whenever the platform's `vitest` types do. */
 export const vitestTypesId = (): string => (typesId ||= fnv1a(packedTypes));
+
+let runnerId = "";
+
+/** Changes with the Test bundler, the Tester, and which files they take and limits they run in, so no run from before a deploy that changed one is reused. */
+export const testerId = (): string =>
+  (runnerId ||= `${bundler.id} tester-${fnv1a(testerWorker + vitestModule + JSON.stringify([testFileName.source, fallbackCompatibilityDate, appLimits]))}`);
 
 const testerModule = "tester.js";
 const bundler = platformWorker("test-bundler", testBundlerWorker, esbuildWasm);

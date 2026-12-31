@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { countProblems, summariseTests, testProblems } from "../client/src/problems";
 import { describeBuild, describeCheck, describeTests } from "../src/agent";
 import { filesOf } from "../src/builder/bundling";
@@ -306,6 +306,123 @@ describe("a Workspace's tests", () => {
     const kept = await (await call(`/api/workspaces/${workspace.id}/tests`)).json<TestReport>();
     expect(kept.files[0]!.tests[0]!.name).toEqual(["is quick"]);
     expect(kept.ranAt).toBe(quick.ranAt);
+  });
+
+  describe("at the end of a Turn", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    /** A Workspace, how a Turn's end runs its tests, and whether each run since was reused, from the log. */
+    const app = async (name: string) => {
+      const { id } = await create(name);
+      const stub = env.WORKSPACES.getByName(id);
+      const logged = vi.spyOn(console, "log");
+      const reused = () =>
+        logged.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.startsWith('{"event":"test",') && line.includes(id))
+          .map((line) => (JSON.parse(line) as { reused: boolean }).reused);
+      const save = (path: string, text: string) => runInDurableObject(stub, (instance) => instance.workspace.writeFile(`/${path}`, text));
+      return { id, stub, reused, save, endOfTurn: () => stub.runTests("turn") };
+    };
+
+    it("aren't run again when nothing has changed since every one passed", async () => {
+      const { id, reused, endOfTurn } = await app("Unchanged");
+      const first = await endOfTurn();
+      expect(first.counts).toMatchObject({ passed: 1, failed: 0 });
+      // The same report, with the time the tests last ran.
+      expect(await endOfTurn()).toEqual(first);
+      expect(await (await call(`/api/workspaces/${id}/tests`)).json()).toEqual(first);
+      expect(reused()).toEqual([false, true]);
+    });
+
+    it("aren't run again after the Agent ran them all, but run whenever the Developer or the Agent asks", async () => {
+      const { stub, reused, endOfTurn } = await app("Asked for");
+      await stub.runTests("agent");
+      await endOfTurn();
+      await stub.runTests("developer");
+      await stub.runTests("agent");
+      expect(reused()).toEqual([false, true, false, false]);
+    });
+
+    it("run again once a file changes, however it was written, or a Package's files do", async () => {
+      const { stub, reused, save, endOfTurn } = await app("Changed");
+      await endOfTurn();
+      await save("src/greeting.ts", "export const greeting = 1;\n");
+      await endOfTurn();
+      await endOfTurn();
+      // As an install does, replacing the Package's row along with its files.
+      await runInDurableObject(stub, (_, state) => {
+        state.storage.sql.exec("UPDATE workspace_package_files SET content = content || ' ' WHERE name = 'hono' AND path = 'package.json'");
+        state.storage.sql.exec("INSERT OR REPLACE INTO workspace_packages (name, version) VALUES ('hono', '4.13.19')");
+      });
+      await endOfTurn();
+      expect(reused()).toEqual([false, false, true, false]);
+    });
+
+    it("run again after a run that failed, or didn't bundle", async () => {
+      const { reused, save, endOfTurn } = await app("Failing");
+      await save("src/fails.test.ts", 'import { expect, it } from "vitest";\nit("fails", () => expect(1).toBe(2));\n');
+      expect((await endOfTurn()).counts.failed).toBe(1);
+      expect((await endOfTurn()).counts.failed).toBe(1);
+      await save("src/fails.test.ts", 'import "./missing";\n');
+      expect((await endOfTurn()).bundleErrors).not.toEqual([]);
+      expect((await endOfTurn()).bundleErrors).not.toEqual([]);
+      expect(reused()).toEqual([false, false, false, false]);
+    });
+
+    it("run again after a run of some of the files, and after one that was cut off", async () => {
+      const { stub, reused, endOfTurn } = await app("Cut off");
+      await endOfTurn();
+      await stub.runTests("agent", ["src/index.test.ts"]);
+      await endOfTurn();
+      expect(reused()).toEqual([false, false, false]);
+      // Stopped as it installs, and once it has read the files, as when the Workspace restarts, so it reports nothing.
+      for (const step of ["install", "withPackages"]) {
+        await runInDurableObject(stub, async (instance) => {
+          const stopping = instance as unknown as Record<string, unknown>;
+          stopping[step] = () => {
+            throw new Error("cut off");
+          };
+          await expect(instance.runTests("developer")).rejects.toThrow("cut off");
+          delete stopping[step];
+        });
+        await endOfTurn();
+      }
+      expect(reused()).toEqual([false, false, false, false, false]);
+    });
+
+    it("run again after a deploy that changed the Tester or the platform's vitest types", async () => {
+      const { stub, reused, endOfTurn } = await app("Deployed");
+      await endOfTurn();
+      for (const [part, before] of [[/ tester-\w+/, " tester-before"], [/( tester-\w+) \w+/, "$1 before"]] as const) {
+        await runInDurableObject(stub, (_, { storage }) => {
+          storage.kv.put("test:inputs", storage.kv.get<string>("test:inputs")!.replace(part, before));
+        });
+        await endOfTurn();
+      }
+      expect(reused()).toEqual([false, false, false]);
+    });
+
+    it("aren't run again for a skipped test, which nothing would change", async () => {
+      const { reused, save, endOfTurn } = await app("Skipped");
+      await save("src/later.test.ts", 'import { it } from "vitest";\nit.skip("later", () => {});\n');
+      expect((await endOfTurn()).counts).toMatchObject({ passed: 1, skipped: 1 });
+      await endOfTurn();
+      expect(reused()).toEqual([false, true]);
+    });
+
+    it("run again when an older run passes while a newer one is still going", async () => {
+      const { stub, reused, save, endOfTurn } = await app("Overlapping");
+      await save("src/index.test.ts", 'import { it } from "vitest";\nit("passes", () => new Promise((resolve) => setTimeout(resolve, 300)));\n');
+      const older = stub.runTests("developer");
+      const newer = stub.runTests("agent", ["src/index.test.ts"]);
+      await older;
+      await newer;
+      await endOfTurn();
+      expect(reused()).toEqual([false, false, false]);
+    });
   });
 
   it("keep a run too large to keep whole, without the passing tests' detail but with every count", async () => {

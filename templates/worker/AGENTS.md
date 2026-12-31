@@ -13,7 +13,7 @@ This Workspace runs only inside the platform. There is no local machine and noth
 ## Tests
 
 - Write tests in files named like `src/index.test.ts`, beside the code they test, and import from `vitest`. The platform provides `vitest`, so it isn't a Package: don't add it.
-- Run them with the `test` tool. They also run at the end of every Turn, after the Build. Failing tests show in the Developer's problems list, but don't ask you to retry.
+- Run them with the `test` tool. They also run at the end of every Turn, after the Build, unless nothing has changed since they last all ran with no failure. So give a test that depends on the date or time fake timers. Failing tests show in the Developer's problems list, but don't ask you to retry.
 - Each test file runs on its own, in a fresh Worker. Supported: `describe`, `it` and `test` (with `skip`, `only`, `todo` and `each`), the hooks, `expect` with vitest's matchers, `vi.fn`, `vi.spyOn`, `vi.stubGlobal` and fake timers.
 - Not supported: `vi.mock` and anything else that replaces a module, snapshots, and coverage. Pass fakes in, or spy on an object the code calls, and compare with `toEqual`.
 - Test the app's routes end to end with `app.request(path, init, env)`, as `src/index.test.ts` does. Pass the `env` the test needs: tests don't get the app's vars, secrets or Durable Object bindings.

@@ -8,6 +8,7 @@ The Agent writes tests as it would for vitest. Real vitest needs Node, and so do
 - **Running.** Each test file runs in a new Dynamic Worker, because an isolate runs a module only once, so a file's tests can't be collected twice in one. A file gets the app's limits, 10 seconds of CPU and 50 subrequests, and no network. The files run one after another, and each file's report comes back over RPC.
 - **Places.** The bundle's source map takes each test, and each failure's stack, back to the Workspace's file and line.
 - **When they run.** With the Agent's `test` tool, the Developer's Run tests, and once at the end of each Turn, after its last Check and Build. A Turn's failing tests don't ask the Agent to retry. The latest run of every test file is kept for the problems list.
+- **When a Turn doesn't run them.** When nothing has changed since the last run, and that was a run of every test file in which nothing failed, the Turn gives its report again, with the time it ran. A skipped test doesn't count as a failure. The files, the Packages, the Tester and the platform's `vitest` types all count as changes. A run that failed or was cut off is never reused, and Run tests and the `test` tool always run them.
 - **Types.** Checks see the platform's `vitest` as `node_modules/vitest`, with the declarations of the parts it's made of, in place of any Package of that name.
 
 ## Consequences
@@ -15,6 +16,7 @@ The Agent writes tests as it would for vitest. Real vitest needs Node, and so do
 - **A test can pass here and fail in real vitest, or the other way round.** The glue is small, but it isn't vitest's.
 - **There's no DOM.** jsdom and happy-dom can't run in Workers, so component tests that click and type can't either. React components can be rendered to HTML with `react-dom/server`, and their logic tested as plain functions.
 - **No module mocks, snapshots, coverage or durations.** Time stands still during CPU work, so a test's duration would read 0.
+- **A test that depends on the date or the time can go stale.** One that would fail tomorrow still shows as passed at the end of a Turn, until something changes or someone runs the tests. The problems list says when they last ran. Such a test is better written with fake timers.
 - **Every test file starts a Dynamic Worker,** which parses the Tester and the tests' bundle again.
 - **esbuild's memory now grows in the Test bundler's isolate.** If it goes over the limit, that run fails as unable to bundle, and the next starts a new isolate.
 - **The Test bundler is sent the Workspace's files and Packages as a stream,** as a Build's Builder is (ADR 0010), since #87: a call's arguments can carry at most 32 MiB, and a large app's came to 36.6 MB. The Packages' type declarations, source maps and Markdown stay behind.

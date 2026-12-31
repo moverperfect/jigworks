@@ -52,7 +52,7 @@ import type { Secret } from "../shared/secret";
 import type { CheckReport, PackageStatus, Problem, Severity } from "../shared/check-report";
 import { validateWorkspaceName } from "../shared/workspace-name";
 import { countTests, type TestCounts, testFailures, type TestFileReport, type TestReport, testReportWithin } from "../shared/test-report";
-import { bundleTestsInDynamicWorker, isTestFile, testInDynamicWorkers, vitestTypes, vitestTypesId } from "../tester";
+import { bundleTestsInDynamicWorker, isTestFile, testerId, testInDynamicWorkers, vitestTypes, vitestTypesId } from "../tester";
 import {
   idleState,
   maxRetries,
@@ -85,6 +85,8 @@ const checkKey = "check:latest";
 const checkInputsKey = "check:inputs";
 const buildKey = "build:latest";
 const testKey = "test:latest";
+// What the kept test run read (see `inputs`), and with which Tester, while it's the last to have started and nothing in it failed.
+const testInputsKey = "test:inputs";
 // The app's label, which names its app host and its hostnames (ADR 0012).
 const appLabelKey = "app:label";
 // The hash of the last Build the app host took, so a cached Build isn't sent again.
@@ -111,7 +113,7 @@ const previewTrySeconds = 5;
 const turnAddonsKey = "turn:addons";
 // What the Workspace keeps about its app, which undoing the Turn that started the app forgets.
 // A new key about the app belongs here too.
-const appKeys = [appStartedKey, appToListKey, appLabelKey, appSentKey, checkKey, checkInputsKey, buildKey, undoneBuildKey, testKey, previewTriedKey];
+const appKeys = [appStartedKey, appToListKey, appLabelKey, appSentKey, checkKey, checkInputsKey, buildKey, undoneBuildKey, testKey, testInputsKey, previewTriedKey];
 // A report is kept in one key-value row, which holds at most 2 MB, so its
 // problems are trimmed to a budget well inside that.
 const reportBudgetBytes = 1_000_000;
@@ -623,40 +625,63 @@ export class Workspace extends Think<Env, ConversationState> {
    * Runs the Workspace's tests, or only those in `only`, each test file in a
    * Dynamic Worker of its own (ADR 0017), after installing Packages if
    * `package.json` changed. The tests are bundled as a Build is. A run of
-   * every test file is kept as the latest, for the problems list. Every run
-   * goes to Workers Logs, with what asked for it.
+   * every test file is kept as the latest, for the problems list. A Turn that
+   * ends with nothing changed since the last run, if that was of every test
+   * file and nothing failed, gives its report again, with its own time. Every run goes to
+   * Workers Logs, with what asked for it and whether it was reused.
    */
   async runTests(by: RequestedBy = "developer", only?: string[]): Promise<TestReport> {
     const ranAt = new Date().toISOString();
+    const { kv } = this.ctx.storage;
+    const log = (report: TestReport, files: number, reused: boolean) =>
+      console.log(
+        JSON.stringify({
+          event: "test",
+          workspace: this.name,
+          by,
+          isolate: isolateName(),
+          files,
+          only: only !== undefined,
+          reused,
+          counts: report.counts,
+          failures: testFailures(report),
+        }),
+      );
     // The files are read in line with saves, and the tests run after.
-    const { run, testFiles, bundle } = await this.exclusive(async () => {
-      const run = ++this.testRunsStarted;
+    const started = await this.exclusive(async () => {
+      // Until this run ends with nothing failed, there's none to reuse, so one that's cut off leaves none.
+      const start = () => {
+        kv.delete(testInputsKey);
+        return ++this.testRunsStarted;
+      };
+      let run = by === "turn" ? null : start();
       await this.install({ retryFailed: false });
       const testFiles = this.files
         .list()
         .filter((path) => isTestFile(path) && (!only || only.includes(path)))
         .sort();
-      if (testFiles.length === 0) return { run, testFiles, bundle: null };
-      return { run, testFiles, bundle: await bundleTestsInDynamicWorker(this.env.LOADER, this.withPackages(), testFiles) };
+      if (testFiles.length === 0) return { run: run ?? start(), inputs: null, testFiles, bundle: null };
+      // Read once, as for a Check.
+      const own = this.files.contents();
+      const inputs = `${testerId()} ${vitestTypesId()} ${await this.inputs(own)}`;
+      const passed = by === "turn" && kv.get<string>(testInputsKey) === inputs && kv.get<TestReport>(testKey);
+      if (passed) return { passed };
+      run ??= start();
+      return { run, inputs, testFiles, bundle: await bundleTestsInDynamicWorker(this.env.LOADER, this.withPackages(own), testFiles) };
     });
+    if (started.passed) {
+      log(started.passed, started.passed.files.length, true);
+      return started.passed;
+    }
+    const { run, inputs, testFiles, bundle } = started;
     const files = bundle?.ok ? await testInDynamicWorkers(this.env.LOADER, bundle, testFiles) : [];
     const report: TestReport = { ranAt, files, bundleErrors: bundle && !bundle.ok ? bundle.errors : [], counts: countTests(files) };
     if (!only && run > this.testRunKept) {
       this.testRunKept = run;
-      this.ctx.storage.kv.put(testKey, testReportWithin(report, reportBudgetBytes));
+      kv.put(testKey, testReportWithin(report, reportBudgetBytes));
+      if (inputs !== null && testFailures(report) === 0 && run === this.testRunsStarted) kv.put(testInputsKey, inputs);
     }
-    console.log(
-      JSON.stringify({
-        event: "test",
-        workspace: this.name,
-        by,
-        isolate: isolateName(),
-        files: testFiles.length,
-        only: only !== undefined,
-        counts: report.counts,
-        failures: testFailures(report),
-      }),
-    );
+    log(report, testFiles.length, false);
     return report;
   }
 
