@@ -1,7 +1,9 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import type { BuildReport } from "../src/shared/build-report";
+import type { Builder } from "../src/builder";
+import { cachingBuilder, isolatedBuilder } from "../src/builder/isolated";
+import { tooBigToBuild, type BuildReport } from "../src/shared/build-report";
 import { templateHono } from "./fixtures/template-packages";
 import type { CheckReport } from "../src/shared/check-report";
 import { build, call, create, save, waitFor } from "./helpers/api";
@@ -35,6 +37,30 @@ describe("Builds", () => {
     );
     expect(saved).toMatchObject({ ok: true, cached: false });
     expect(await build(workspace.id)).toMatchObject({ ok: true, cached: true, hash: saved.hash });
+  });
+
+  it("says an app is too big once for the same files, and builds it when the Developer tries again (#218)", async () => {
+    const workspace = await create("Too big");
+    let made = 0;
+    let fits = false;
+    await runInDurableObject(env.WORKSPACES.getByName(workspace.id), (instance) => {
+      const real = isolatedBuilder(env.LOADER);
+      (instance as unknown as { builder: Builder }).builder = cachingBuilder(async (files) => {
+        made++;
+        if (!fits) throw new Error("Worker exceeded memory limit.");
+        return real.build(files);
+      });
+    });
+    const tooBig = { ok: false, errors: [{ message: tooBigToBuild }] };
+    expect(await build(workspace.id)).toMatchObject({ ...tooBig, cached: false });
+    fits = true;
+    // As the page does by itself, on opening and after a save's own Build.
+    expect(await build(workspace.id)).toMatchObject({ ...tooBig, cached: true });
+    expect(made).toBe(2);
+    const again = await call(`/api/workspaces/${workspace.id}/build`, { method: "POST", body: { again: true } });
+    expect(await again.json()).toMatchObject({ ok: true, cached: false });
+    expect(await build(workspace.id)).toMatchObject({ ok: true, cached: true });
+    expect(made).toBe(3);
   });
 
   it("goes ahead when the Check has errors", async () => {

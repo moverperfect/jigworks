@@ -1078,7 +1078,8 @@ input.preview-path:focus-visible {
   border-top: 1px solid var(--border);
 }
 
-.problems-body > .message {
+.problems-body > .message,
+.build-again {
   margin: 0.25rem 0.75rem 0.5rem;
 }
 

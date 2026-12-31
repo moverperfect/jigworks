@@ -38,7 +38,7 @@ import {
   type SignInDestination,
 } from "../apphost";
 import type { Build, Builder, FileContent, FileSource } from "../builder";
-import { isolatedBuilder, tooBigToBuild } from "../builder/isolated";
+import { isolatedBuilder } from "../builder/isolated";
 import { filesOf } from "../builder/bundling";
 import { nameOf } from "../builder/hash";
 import { checkerId, checkInDynamicWorker } from "../checker/isolated";
@@ -46,7 +46,7 @@ import { isHidden, isPackagePath, normalisePath, storeFiles, textOrBytes, Worksp
 import { Packages } from "../packages";
 import { registryClient, type Registry } from "../packages/registry";
 import { isWarning, type AppLogEntry, type PreviewProblems } from "../shared/app-logs";
-import type { BuildReport } from "../shared/build-report";
+import { isTooBig, type BuildReport } from "../shared/build-report";
 import type { Deployment } from "../shared/deployment";
 import type { Secret } from "../shared/secret";
 import type { CheckReport, PackageStatus, Problem, Severity } from "../shared/check-report";
@@ -573,15 +573,17 @@ export class Workspace extends Think<Env, ConversationState> {
    * Builder, the isolate it was asked for from, and the Packages its output
    * still imports; its CPU and wall time here are in its call's trace. The
    * Workspace's own Builds call it through its stub (see
-   * `buildInItsOwnCall`), so each has a trace of its own.
+   * `buildInItsOwnCall`), so each has a trace of its own. An app that was too
+   * big to build a moment ago isn't built again unless the Developer asks for
+   * it `again`, or a file changes.
    */
-  async build(by: RequestedBy = "developer"): Promise<BuildReport> {
+  async build(by: RequestedBy = "developer", { again = false }: { again?: boolean } = {}): Promise<BuildReport> {
     return this.exclusive(async () => {
       const ranAt = new Date().toISOString();
       await this.install({ retryFailed: false });
       const own = this.files.contents();
       this.builder ??= isolatedBuilder(this.env.LOADER);
-      const { result, wasmMemoryBytes, cached } = await this.builder.build(this.withPackages(own), await this.inputs(own));
+      const { result, wasmMemoryBytes, cached } = await this.builder.build(this.withPackages(own), await this.inputs(own), { again });
       const report: BuildReport = {
         ranAt,
         ok: result.ok,
@@ -1146,10 +1148,10 @@ export class Workspace extends Think<Env, ConversationState> {
       const tryPreview = (checked: CheckAndBuild | null) => (checked && canRetry() ? this.tryNewPreview(checked.build) : null);
       ended = await this.endOfTurn();
       let previewTry = await tryPreview(ended);
-      // Told once that the app is too big to build, the Agent can't fix it without the Developer: the same app only fails again.
+      // Told once that the app is too big to build, the Agent can't fix it without the Developer, and the same app most likely fails again.
       let toldTooBig = false;
-      while (ended && canRetry() && (broken(ended) || previewTry?.problems.length) && !(toldTooBig && tooBig(ended))) {
-        toldTooBig ||= tooBig(ended);
+      while (ended && canRetry() && (broken(ended) || previewTry?.problems.length) && !(toldTooBig && isTooBig(ended.build))) {
+        toldTooBig ||= isTooBig(ended.build);
         lastTurn.retries += 1;
         // Those the Preview's problems led to on their own.
         if (!broken(ended)) preview.previewRetries += 1;
@@ -1313,8 +1315,6 @@ type CheckAndBuild = { check: CheckReport; build: BuildReport };
 
 /** Whether a Turn's last Check and Build leave the app broken. Failing tests don't (ADR 0018). */
 const broken = ({ check, build }: CheckAndBuild) => check.counts.error > 0 || !build.ok;
-/** Whether the Build failed because the app is too big to build (see `tooBigToBuild`). */
-const tooBig = ({ build }: CheckAndBuild) => build.errors.some(({ message }) => message === tooBigToBuild);
 
 /** The files' copy for a Turn (see `startTurn`). */
 interface TurnCopy {

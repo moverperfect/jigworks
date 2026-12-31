@@ -161,9 +161,10 @@ api.post("/workspaces/:id/check", async (c) => {
 
 api.post("/workspaces/:id/build", async (c) => {
   // As for a Check: the Workspace logs each Build, and its clock can't time
-  // one, so this times the call from here.
+  // one, so this times the call from here. `{ again: true }` builds an app that was too big a moment ago.
+  const body = await c.req.json<{ again?: unknown }>().catch(() => null);
   const started = Date.now();
-  const report = await workspace(c).build();
+  const report = await workspace(c).build("developer", { again: body?.again === true });
   const durationMs = Date.now() - started;
   const log = { event: "build-request", workspace: c.get("record").id, by: "developer", durationMs, ok: report.ok, cached: report.cached };
   console.log(JSON.stringify(log));

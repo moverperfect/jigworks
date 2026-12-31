@@ -67,8 +67,9 @@ export interface Builder {
    * Builds, or reuses a recent Build of the same inputs. `inputs`, if given,
    * names the files, changing whenever they do: when it's the last Build's,
    * the hash is known without reading them all.
+   * `again` makes a Build of files that were too big to build a moment ago.
    */
-  build(files: FileSource, inputs?: string): Promise<MadeBuild & { cached: boolean }>;
+  build(files: FileSource, inputs?: string, options?: { again?: boolean }): Promise<MadeBuild & { cached: boolean }>;
 }
 
 /**

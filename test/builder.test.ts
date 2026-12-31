@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { build, type FileSource, type Snapshot } from "../src/builder";
 import { bundledStream, bundlerFiles, bundlingVersion, filesOf, snapshotFrom } from "../src/builder/bundling";
 import { hashOf, nameOf, tailwindVersion } from "../src/builder/hash";
-import { cachingBuilder, isolatedBuilder, tooBigToBuild } from "../src/builder/isolated";
+import { cachingBuilder, isolatedBuilder } from "../src/builder/isolated";
+import { tooBigToBuild } from "../src/shared/build-report";
 import builderWorker from "../src/generated/builder-worker.txt";
 import { bundleTests } from "../src/builder/tests";
 import testBundler from "../src/generated/test-bundler.txt";
@@ -337,7 +338,7 @@ describe("Builds in a Dynamic Worker (#87)", () => {
     expect(result).toMatchObject({ ok: true });
   });
 
-  it("reports a Builder that fails, or never answers, as a failed Build, and tries again next time", async () => {
+  it("reports a Builder that fails, or never answers, as a failed Build", async () => {
     const broken = {
       get: () => {
         throw new Error("Worker exceeded memory limit.");
@@ -349,7 +350,6 @@ describe("Builds in a Dynamic Worker (#87)", () => {
       cached: false,
       result: { ok: false, errors: [{ message: tooBigToBuild, file: null, line: null, column: null }] },
     });
-    expect((await builder.build(files)).cached).toBe(false);
 
     const silent = { get: () => ({ getEntrypoint: () => ({ build: () => new Promise(() => {}) }) }) } as unknown as WorkerLoader;
     // Real timers: this isolate runs the platform's Durable Objects too.
@@ -377,6 +377,76 @@ describe("Builds in a Dynamic Worker (#87)", () => {
       errors: [{ message: "The Build couldn't run: Network connection lost.", file: null, line: null, column: null }],
     });
     expect(made).toBe(3);
+  });
+
+  describe("after an app was too big to build (#218)", () => {
+    /** A Builder that goes over its memory limit until told to stop, with a clock of its own. */
+    const tooBigBuilder = () => {
+      const state = { made: 0, now: 0, fits: false };
+      const builder = cachingBuilder(
+        async (_, hash) => {
+          state.made++;
+          if (!state.fits) throw new Error("Worker exceeded memory limit.");
+          return { result: { ok: false, hash, errors: [], warnings: [], missingPackages: [] }, wasmMemoryBytes: {} };
+        },
+        () => state.now,
+      );
+      return { state, builder };
+    };
+    const [app, edited] = [filesOf(project("export {};\n")), filesOf(project("export { a };\n"))];
+    const tooBig = { ok: false, errors: [{ message: tooBigToBuild, file: null, line: null, column: null }] };
+
+    it("says so again for the same files without making the Build, for ten minutes", async () => {
+      const { state, builder } = tooBigBuilder();
+      expect(await builder.build(app, "app")).toMatchObject({ cached: false, result: tooBig });
+      expect(state.made).toBe(2);
+      state.now = 10 * 60_000 - 1;
+      expect(await builder.build(app, "app")).toMatchObject({ cached: true, result: tooBig });
+      expect(state.made).toBe(2);
+      state.now += 1;
+      expect(await builder.build(app, "app")).toMatchObject({ cached: false, result: tooBig });
+      expect(state.made).toBe(4);
+    });
+
+    it("makes it once a file changes", async () => {
+      const { state, builder } = tooBigBuilder();
+      await builder.build(app, "app");
+      state.fits = true;
+      expect(await builder.build(edited, "edited")).toMatchObject({ cached: false, result: { errors: [] } });
+      expect(state.made).toBe(3);
+    });
+
+    it("makes it when asked again, and keeps it if it fits this time", async () => {
+      const { state, builder } = tooBigBuilder();
+      await builder.build(app, "app");
+      expect(await builder.build(app, "app", { again: true })).toMatchObject({ cached: false, result: tooBig });
+      expect(state.made).toBe(4);
+      state.fits = true;
+      expect(await builder.build(app, "app", { again: true })).toMatchObject({ cached: false, result: { errors: [] } });
+      expect(await builder.build(app, "app")).toMatchObject({ cached: true, result: { errors: [] } });
+      expect(state.made).toBe(5);
+    });
+
+    it("forgets it once the app has built, though that Build is no longer kept", async () => {
+      const { state, builder } = tooBigBuilder();
+      await builder.build(app, "app");
+      state.fits = true;
+      await builder.build(app, "app", { again: true });
+      // Enough others that the Build isn't kept, as in a Turn that's then undone.
+      for (let i = 0; i < 4; i++) await builder.build(filesOf(project(`export const n = ${i};\n`)), `other ${i}`);
+      expect(await builder.build(app, "app")).toMatchObject({ cached: false, result: { errors: [] } });
+    });
+
+    it("makes it when it failed for another reason, which the next try may not meet", async () => {
+      let made = 0;
+      const builder = cachingBuilder(async () => {
+        made++;
+        throw new Error("Network connection lost.");
+      });
+      await builder.build(app, "app");
+      expect(await builder.build(app, "app")).toMatchObject({ cached: false });
+      expect(made).toBe(2);
+    });
   });
 
   it("keeps the Builds it made, and reuses them without esbuild", async () => {
