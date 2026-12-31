@@ -24,7 +24,7 @@ What the scripts and config don't say: how to run the platform, check it live, a
   - **A security fix comes alone,** even for a dependency in a group. Move its partners in the same pull request: `react` with `react-dom`, `ai` with `@ai-sdk/react`, and `agents` with Think. React throws when its two versions differ, so `test/templates.test.ts` checks them.
   - **By hand:** An AI SDK or Agents SDK update leaves `@ai-sdk/anthropic` behind, so move that too, or the lockfile gets a second copy of the `@ai-sdk` packages they share. Green CI isn't enough for Think, the Agents SDK, the AI SDK, worker-bundler or Tailwind: make the checks under Learned the hard way first.
   - **pnpm** stays on 9 here. pnpm 11 and later don't read the `pnpm` field in `package.json`, so they would drop the overrides and the vitest plugin's patch from the lockfile, and CI might still pass. Move both to `pnpm-workspace.yaml` first, then remove the rule. Tried with 11.29.1 and 12.30.1 on 2026-12-26.
-- **Overrides** (`pnpm.overrides` in `package.json`) lift two packages past exact pins in the test tools: miniflare pins `undici` 7.29.1, and plugin 1.4.0 pins `zod` 4.6.5. Both versions have security alerts (#27). An override applies only below the patched version, so it stops mattering once those tools pin patched versions themselves. Delete both then.
+- **Overrides** (`pnpm.overrides` in `package.json`) lift three packages past exact pins in the test and dev tools: miniflare pins `undici` 7.29.1 and `ws` 8.21.0, and plugin 1.4.0 pins `zod` 4.6.5. All three versions have security alerts (#27, #187). An override applies only below the patched version, so it stops mattering once those tools pin patched versions themselves. Delete each one then.
 
 ## Deploys
 
