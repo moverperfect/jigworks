@@ -1658,3 +1658,29 @@ Live checks and acceptance journeys get past Access with the "Jigworks live chec
 - **A Check with nothing changed** took 51–177 ms once no Build was running.
 - **A Check after an edit** took 3,079, 1,725 and 1,841 ms. #87's 11.1–15.0 s isn't comparable: those Checks probably waited for failing Builds to let go of the Workspace's lock. Here too, Checks that met one took 21–36 s.
 - **The ten rounds were stopped after one,** as each failing Build is made again and holds the lock, and could fail other Workspaces' Builds in the shared Builder.
+
+## An app too big to build, and tests asked for, live (#222, #223)
+
+**Verdict: yes for #223. For #222, only that tests asked for still run.** A Build of an app that was too big a moment ago is answered in about 40 ms, where it was made in full again and held the Workspace's lock. That a Turn which changes nothing reuses the last test run wasn't checked live, as it needs a Turn on the real model.
+
+- **Platform:** the deployed platform at `main` (`0b3c47a`), checked on 2026-12-31 through the API with the service token, with `wrangler tail` capturing. Both changes were live, along with updates to Hono, semver and pnpm. No deploy ran meanwhile, and no Turns.
+- **Apps:** the large app, 180 files and 121 Packages, and one fresh from the Worker + React Template. Both were deleted afterwards.
+
+**The large app (#223),** each step as the API caller saw it. The first Build after each edit is the one its save scheduled, which the caller's own waited for and was then given:
+
+| Step | Took | Answer |
+| --- | ---: | --- |
+| Three edits, the first Build of each | 7.7, 9.1 and 24.9 s | built |
+| A fourth edit, its first Build | 20.3 s | too big |
+| The same files, asked twice more | 42 and 44 ms | too big, remembered |
+| "Try again" | 9.1 s | built |
+| The same files after that | 40 ms | built, reused |
+| Another edit, its first Build | 17.3 s | too big |
+
+- **Builds left over from saves cost almost nothing now.** After the last failure, eight more ran by themselves, in 21–23 ms each. On 2026-12-27 each repeat was made in full, and failed ones held the lock for 24–74 s.
+- **A Check between the two remembered answers** took 4.3 s. It was a new one, as the file had changed, and had no Build to wait for.
+- **The first Build of each edit still holds the lock,** for 7.7–24.9 s here. That's what's left of #218.
+- **The same files really can fit another time:** "Try again" built the files that had just been too big. So an app near the limit may be told it's too big when another try would build it.
+- **The large app built more often than on 2026-12-27:** six of the eight Builds made in full, with esbuild at 158 MB. Why isn't known.
+
+**Tests asked for (#222):** three runs in a row with nothing changed took 2,631, 1,264 and 1,555 ms. Each really ran, with a time of its own and `reused` false in its log line. Locally, with the scripted model, a Turn that changed nothing went from 820–877 ms to 95–152 ms.
