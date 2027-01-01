@@ -1684,3 +1684,25 @@ Live checks and acceptance journeys get past Access with the "Jigworks live chec
 - **The large app built more often than on 2026-12-27:** six of the eight Builds made in full, with esbuild at 158 MB. Why isn't known.
 
 **Tests asked for (#222):** three runs in a row with nothing changed took 2,631, 1,264 and 1,555 ms. Each really ran, with a time of its own and `reused` false in its log line. Locally, with the scripted model, a Turn that changed nothing went from 820–877 ms to 95–152 ms.
+
+## A Turn that changes nothing, and the AI SDK, live (#222, #219)
+
+**Verdict: yes for both.** On the deployed platform with the real model, a Turn that changed nothing reused the last test run. That step took 28 ms, against 754 ms when the tests ran. With `ai` 7.1.22 and `@ai-sdk/react` 4.0.218 (#219), both Turns worked from the page.
+
+- **Platform:** the deployed platform at `main` (`a35f034`), checked on 2027-01-01 from the page, in Playwright with the service token, with `wrangler tail` capturing. No deploy ran meanwhile.
+- **App:** a fresh one from the Worker Template, with one test. It was deleted afterwards.
+
+| | Turn 1 | Turn 2 |
+| --- | ---: | ---: |
+| The message | "In src/index.ts add GET /ping returning the text pong. Nothing else." | "Change nothing. Reply OK." |
+| The test step | ran, 754 ms | reused, 28 ms |
+| The call that builds and tests at the Turn's end | 903 ms | 104 ms |
+| The whole Turn | 12.2 s, 5 steps | 1.2 s, 1 step |
+| Input tokens, and how many came from the cache | 64,997, 51,570 | 13,483, 13,415 |
+| Output tokens | 557 | 4 |
+| Estimated cost (`scripts/tail-events.py`) | $0.089 | $0.003 |
+
+- **The times are one Turn each,** on an app with a single test. An app with more tests saves more.
+- **The test step** is timed from the log line before it, the reused Build's, to its own.
+- **The first Turn** added the route, tried it in the Preview and said so. The page showed its step and its reply as they should be. The second replied "OK" and changed no file. The Check, the Build and the test had no problems in either.
+- **Turn 1's last log lines took about 3.5 minutes to reach the tail.** Their own times show the Turn had ended after 12 seconds. Why they came late isn't known. The script waited for them before sending the second message.
