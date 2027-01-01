@@ -7,6 +7,16 @@
   "prConcurrentLimit": 3,
   "packageRules": [
     {
+      "description": "Minor and patch updates come in one pull request, early on Monday, which stays as it is until the next Monday. The limit on open pull requests can't hold it up. 0.x packages come separately, as Renovate counts any update to one as breaking. So do the packages named here: the two groups below, and worker-bundler and Tailwind, which change what Builds make. See \"Dependency updates\" in docs/development.md.",
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "matchPackageNames": ["!agents", "!@cloudflare/think", "!@cloudflare/shell", "!ai", "!@ai-sdk/react", "!@cloudflare/worker-bundler", "!tailwindcss"],
+      "groupName": "minor and patch packages",
+      "schedule": ["* 0-6 * * 1"],
+      "updateNotScheduled": false,
+      "prConcurrentLimit": 0
+    },
+    {
       "description": "Held back: these move together, by hand. The vitest plugin's newer versions crash CI and 1.4.0 fails under vitest 5, wrangler stays on the plugin's version, and the Tester is built from vitest's own parts. See \"vitest stays on 4\" and \"The Tester's vitest\" in docs/development.md.",
       "matchPackageNames": ["vitest", "@vitest/**", "@sinonjs/fake-timers", "@cloudflare/vitest-plugin", "wrangler"],
       "enabled": false
