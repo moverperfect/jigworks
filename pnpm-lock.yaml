@@ -55,8 +55,8 @@ importers:
         specifier: 3.0.3
         version: 3.0.3
       fflate:
-        specifier: 0.8.3
-        version: 0.8.3
+        specifier: 0.8.4
+        version: 0.8.4
       hono:
         specifier: 4.13.26
         version: 4.13.26
@@ -1704,8 +1704,8 @@ packages:
       picomatch:
         optional: true
 
-  fflate@0.8.3:
-    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
 
   file-type@21.3.4:
     resolution: {integrity: sha512-Ievi/yy8DS3ygGvT47PjSfdFoX+2isQueoYP1cntFW1JLYAuS4GD7NUPGg4zv2iZfV52uDyk5w5Z0TdpRS6Q1g==}
@@ -3151,7 +3151,7 @@ snapshots:
       '@typescript/vfs': 1.6.5(typescript@6.0.3)
       es-module-lexer: 2.3.2
       esbuild-wasm: 0.28.1
-      fflate: 0.8.3
+      fflate: 0.8.4
       resolve.exports: 2.0.4
       semver: 7.8.6
       smol-toml: 1.9.1
@@ -4310,7 +4310,7 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
-  fflate@0.8.3: {}
+  fflate@0.8.4: {}
 
   file-type@21.3.4:
     dependencies:
