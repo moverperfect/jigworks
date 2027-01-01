@@ -220,8 +220,11 @@ export function PreviewPanel({
           </div>
         )}
         {preview.src && (
-          // No `sandbox`, so the app's scripts and cookies work. Each link gets a new frame, which leaves no history entry.
+          // The app may do what it could in a tab, but for sending this whole page elsewhere (`allow-top-navigation`).
+          // Its scripts and cookies need the first two; windows it opens, as to sign in, aren't held to this list.
+          // Each link gets a new frame, which leaves no history entry.
           <iframe
+            sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox"
             key={preview.src}
             ref={preview.frame}
             src={preview.src}
