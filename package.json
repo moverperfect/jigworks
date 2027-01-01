@@ -22,7 +22,7 @@
     "@vitest/spy": "4.1.12",
     "@vitest/utils": "4.1.12",
     "agents": "0.28.1",
-    "ai": "7.0.138",
+    "ai": "7.1.22",
     "es-module-lexer": "3.0.3",
     "fflate": "0.8.3",
     "hono": "4.13.26",
