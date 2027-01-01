@@ -22,7 +22,7 @@
     "@fontsource-variable/archivo": "5.3.1",
     "@lezer/common": "1.5.7",
     "@lezer/highlight": "1.2.5",
-    "@lezer/markdown": "1.8.1",
+    "@lezer/markdown": "1.8.3",
     "agents": "0.28.1",
     "ai": "7.0.138",
     "codemirror": "6.0.2",
